@@ -17,7 +17,7 @@ void main() {
   });
   tearDown(auth.resetAuthGatewayForTesting);
 
-  testWidgets('under-fourteen selection cannot start registration', (
+  testWidgets('the unchecked age confirmation cannot start registration', (
     tester,
   ) async {
     final registrationStarted = Completer<void>();
@@ -25,58 +25,89 @@ void main() {
       ..registrationStarted = registrationStarted;
     auth.configureAuthGateway(gateway);
 
-    await tester.pumpWidget(const MaterialApp(home: SignupPage()));
-    expect(find.byType(TextField), findsNothing);
-    expect(find.widgetWithText(FilledButton, '가입하기'), findsNothing);
-
-    await tester.tap(find.widgetWithText(OutlinedButton, '만 14세 미만'));
-    await tester.pumpAndSettle();
-    expect(find.text('회원가입은 만 14세 이상부터 가능해요'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    expect(find.widgetWithText(FilledButton, '가입하기'), findsNothing);
+    await _openSignup(tester);
+    final ageCheck = find.widgetWithText(CheckboxListTile, '만 14세 이상입니다 (필수)');
+    final terms = find.widgetWithText(CheckboxListTile, '이용약관 동의 (필수)');
+    final submitButton = find.widgetWithText(FilledButton, '가입하기');
+    expect(find.byType(TextField), findsNWidgets(4));
+    expect(find.widgetWithText(FilledButton, '계속'), findsNothing);
+    expect(
+      tester.getBottomLeft(ageCheck).dy,
+      lessThanOrEqualTo(tester.getTopLeft(terms).dy),
+    );
+    expect(tester.widget<CheckboxListTile>(ageCheck).value, isFalse);
+    expect(tester.widget<FilledButton>(submitButton).onPressed, isNull);
     expect(registrationStarted.isCompleted, isFalse);
     expect(gateway.currentUser, isNull);
     expect(auth.hasActiveSession, isFalse);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '돌아가기'));
+    await tester.ensureVisible(ageCheck);
+    await tester.tap(ageCheck);
     await tester.pumpAndSettle();
-    expect(find.text('현재 연령을 선택해 주세요.'), findsOneWidget);
-    await tester.tap(find.widgetWithText(OutlinedButton, '만 14세 미만'));
-    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(ageCheck).value, isTrue);
+    expect(tester.widget<FilledButton>(submitButton).onPressed, isNotNull);
+    expect(find.byType(TextField), findsNWidgets(4));
+    expect(registrationStarted.isCompleted, isFalse);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(const MaterialApp(home: SignupPage()));
-    expect(find.text('현재 연령을 선택해 주세요.'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
+    expect(tester.widget<CheckboxListTile>(ageCheck).value, isFalse);
+    expect(tester.widget<FilledButton>(submitButton).onPressed, isNull);
     expect(registrationStarted.isCompleted, isFalse);
   });
 
-  testWidgets('changing age clears signup credentials and consent', (
+  testWidgets('unchecking age blocks signup and preserves the form draft', (
     tester,
   ) async {
-    await tester.pumpWidget(const MaterialApp(home: SignupPage()));
-    final adultButton = find.widgetWithText(OutlinedButton, '만 14세 이상');
-    await tester.tap(adultButton);
-    await tester.pumpAndSettle();
+    final registrationStarted = Completer<void>();
+    final gateway = FakeAuthGateway()
+      ..registrationStarted = registrationStarted;
+    auth.configureAuthGateway(gateway);
 
+    await _openSignup(tester);
+    final ageCheck = find.widgetWithText(CheckboxListTile, '만 14세 이상입니다 (필수)');
     final email = find.widgetWithText(TextField, '이메일');
     final password = find.widgetWithText(TextField, '비밀번호');
     final terms = find.widgetWithText(CheckboxListTile, '이용약관 동의 (필수)');
+    final privacy = find.widgetWithText(CheckboxListTile, '개인정보 처리방침 동의 (필수)');
+    final submitButton = find.widgetWithText(FilledButton, '가입하기');
     await tester.enterText(email, 'age-check@example.com');
     await tester.enterText(password, 'Password1');
+    await tester.enterText(
+      find.widgetWithText(TextField, '비밀번호 확인'),
+      'Password1',
+    );
+    await tester.enterText(find.widgetWithText(TextField, '닉네임'), '낚시꾼');
     tester.testTextInput.hide();
-    await tester.ensureVisible(terms);
-    await tester.tap(terms);
+    for (final checkbox in [ageCheck, terms, privacy]) {
+      await tester.ensureVisible(checkbox);
+      await tester.tap(checkbox);
+      await tester.pump();
+    }
+    final previousSubmit = tester.widget<FilledButton>(submitButton).onPressed!;
+
+    await tester.ensureVisible(ageCheck);
+    await tester.tap(ageCheck);
     await tester.pumpAndSettle();
+    previousSubmit();
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(ageCheck).value, isFalse);
+    expect(tester.widget<FilledButton>(submitButton).onPressed, isNull);
+    expect(
+      tester.widget<TextField>(email).controller!.text,
+      'age-check@example.com',
+    );
+    expect(tester.widget<TextField>(password).controller!.text, 'Password1');
     expect(tester.widget<CheckboxListTile>(terms).value, isTrue);
-
-    await tester.tap(find.widgetWithText(TextButton, '연령 다시 선택'));
-    await tester.pumpAndSettle();
-    await tester.tap(adultButton);
-    await tester.pumpAndSettle();
-
-    expect(tester.widget<TextField>(email).controller!.text, isEmpty);
-    expect(tester.widget<TextField>(password).controller!.text, isEmpty);
-    expect(tester.widget<CheckboxListTile>(terms).value, isFalse);
+    expect(tester.widget<CheckboxListTile>(privacy).value, isTrue);
+    expect(registrationStarted.isCompleted, isFalse);
   });
+}
+
+Future<void> _openSignup(WidgetTester tester) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(800, 900);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  await tester.pumpWidget(const MaterialApp(home: SignupPage()));
 }

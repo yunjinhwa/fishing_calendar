@@ -1,19 +1,27 @@
 import 'dart:async';
 
+import 'package:fishing_build/data/maps/current_location_consent.dart';
 import 'package:fishing_build/data/maps/current_location_gateway.dart';
 import 'package:fishing_build/data/maps/map_location.dart';
 import 'package:fishing_build/data/maps/map_search_gateway.dart';
+import 'package:fishing_build/data/models/user_plan.dart';
+import 'package:fishing_build/data/repositories/auth_session_repository.dart';
 import 'package:fishing_build/presentation/map/map_selection_controller.dart';
 import 'package:fishing_build/presentation/record/record_location_search_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  final auth = AuthSessionRepository.instance;
+  final consent = CurrentLocationConsent.instance;
   late _LocationGateway location;
   late _SearchGateway search;
   late MapSelectionController controller;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    auth.clearMemoryOnlyForTesting();
     location = _LocationGateway();
     search = _SearchGateway();
     controller = MapSelectionController(locationGateway: location);
@@ -21,6 +29,20 @@ void main() {
   });
 
   tearDown(() => controller.dispose());
+
+  Future<void> signIn({bool allowLocation = false}) async {
+    await auth.setSessionForTesting(
+      plan: UserPlan.free,
+      email: 'location-search@example.com',
+    );
+    if (allowLocation) {
+      final grant = await consent.allow(
+        consent.session!,
+        confirmedAtLeastFourteen: true,
+      );
+      expect(grant?.isValid, isTrue);
+    }
+  }
 
   testWidgets('search keeps the map connection while showing progress', (
     tester,
@@ -364,6 +386,7 @@ void main() {
   testWidgets('current location moves the map and waits for confirmation', (
     tester,
   ) async {
+    await signIn();
     final position = Completer<MapLocation>();
     final address = Completer<String?>();
     location.locate = () => position.future;
@@ -385,7 +408,17 @@ void main() {
     expect(find.text('내 위치로 이동'), findsOneWidget);
 
     await tester.tap(_currentLocation);
+    await tester.pumpAndSettle();
+    expect(find.text('내 위치 사용'), findsOneWidget);
+    expect(location.requests, 0);
+    final approve = find.widgetWithText(FilledButton, '동의하고 사용');
+    expect(tester.widget<FilledButton>(approve).onPressed, isNull);
+    await tester.tap(find.widgetWithText(CheckboxListTile, '만 14세 이상입니다'));
+    await tester.pumpAndSettle();
+    expect(location.requests, 0);
+    await tester.tap(approve);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(location.permissionRequests, [true]);
     expect(tester.widget<OutlinedButton>(_currentLocation).onPressed, isNull);
     expect(_confirmButton(tester).onPressed, isNull);
@@ -414,9 +447,53 @@ void main() {
     expect((result?.latitude, result?.longitude), (latitude, longitude));
   });
 
+  testWidgets('declining location consent preserves the manually found place', (
+    tester,
+  ) async {
+    await signIn();
+    final found = _point('기존 선택');
+    search.respond = (_) async => [found];
+    await tester.pumpWidget(_app(controller));
+    await _search(tester, '기존');
+    expect(_confirmButton(tester).onPressed, isNotNull);
+
+    await tester.tap(_currentLocation);
+    await tester.pumpAndSettle();
+    expect(location.requests, 0);
+    await tester.tap(find.text('사용 안 함'));
+    await tester.pumpAndSettle();
+
+    expect(location.requests, 0);
+    expect(controller.selection, same(found));
+    expect(_confirmButton(tester).onPressed, isNotNull);
+    expect(await consent.activeGrant(), isNull);
+  });
+
+  testWidgets('a guest can decline GPS and still search and select a place', (
+    tester,
+  ) async {
+    await auth.setSessionForTesting(plan: UserPlan.guest);
+    final found = _point('비회원이 검색한 장소');
+    search.respond = (_) async => [found];
+    await tester.pumpWidget(_app(controller));
+    await tester.tap(_currentLocation);
+    await tester.pumpAndSettle();
+
+    expect(location.requests, 0);
+    final approve = find.widgetWithText(FilledButton, '동의하고 사용');
+    expect(tester.widget<FilledButton>(approve).onPressed, isNull);
+    await tester.tap(find.text('사용 안 함'));
+    await tester.pumpAndSettle();
+    await _search(tester, '장소');
+    expect(controller.selection, same(found));
+    expect(_confirmButton(tester).onPressed, isNotNull);
+    expect(location.requests, 0);
+  });
+
   testWidgets('blocked location access offers app permission settings', (
     tester,
   ) async {
+    await signIn(allowLocation: true);
     location.locate = () async => throw const CurrentLocationException(
       CurrentLocationFailure.deniedForever,
     );
@@ -438,6 +515,7 @@ void main() {
   testWidgets('a newer place search wins over a pending GPS request', (
     tester,
   ) async {
+    await signIn(allowLocation: true);
     final pending = Completer<MapLocation>();
     location.locate = () => pending.future;
     final found = _point('검색한 장소', latitude: 36, longitude: 128);

@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/validation/fishing_record_validator.dart';
+import '../../data/maps/current_location_consent.dart';
 import '../../data/maps/current_location_gateway.dart';
 import '../../data/maps/geolocator_current_location_gateway.dart';
 import '../../data/maps/kakao_map_configuration.dart';
 import '../../data/maps/map_location.dart';
 import '../../data/maps/map_search_gateway.dart';
+import '../../data/repositories/auth_session_repository.dart';
+import '../map/current_location_consent_dialog.dart';
 import '../map/kakao_map_canvas.dart';
 import '../map/map_selection_controller.dart';
 
@@ -35,6 +38,9 @@ class _RecordLocationSearchPageState extends State<RecordLocationSearchPage> {
   late final MapSelectionController _controller;
   late final TextEditingController _queryController;
   late final bool _ownsController;
+  final _consent = CurrentLocationConsent.instance;
+  final _auth = AuthSessionRepository.instance;
+  CurrentLocationGrant? _locationGrant;
   bool _mayUseSelection = false;
   int _request = 0;
   int _recenterRequest = 0;
@@ -59,7 +65,9 @@ class _RecordLocationSearchPageState extends State<RecordLocationSearchPage> {
     _controller =
         widget.controller ??
         MapSelectionController(
-          locationGateway: GeolocatorCurrentLocationGateway(),
+          locationGateway: GeolocatorCurrentLocationGateway(
+            isAllowed: () => _locationGrant?.isValid == true,
+          ),
           initialSelection: widget.initialLocation,
         );
     _queryController = TextEditingController(
@@ -71,6 +79,8 @@ class _RecordLocationSearchPageState extends State<RecordLocationSearchPage> {
         _controller.selection.latitude == widget.initialLocation?.latitude &&
         _controller.selection.longitude == widget.initialLocation?.longitude;
     _controller.addListener(_controllerChanged);
+    _consent.addListener(_onCurrentLocationAccessChanged);
+    _auth.addListener(_onCurrentLocationAccessChanged);
   }
 
   void _controllerChanged() {
@@ -130,17 +140,39 @@ class _RecordLocationSearchPageState extends State<RecordLocationSearchPage> {
 
   Future<void> _useCurrentLocation() async {
     if (!_canLocate) return;
+    final requestBeforeConsent = _request;
+    final grant = await requestCurrentLocationConsent(context);
+    if (!mounted ||
+        requestBeforeConsent != _request ||
+        !_canLocate ||
+        grant == null ||
+        !grant.isValid) {
+      return;
+    }
+    _locationGrant = grant;
     final request = ++_request;
     setState(() => _mayUseSelection = false);
     FocusScope.of(context).unfocus();
-    await _controller.useCurrentLocation();
+    await _controller.useCurrentLocation(isAllowed: () => grant.isValid);
     if (!mounted || request != _request) return;
     setState(() {
       _mayUseSelection =
+          grant.isValid &&
           _controller.locationFailure == null &&
+          _controller.isCurrentLocationSelected &&
           _controller.selection.hasCoordinates;
       if (_mayUseSelection) _recenterRequest = request;
     });
+  }
+
+  void _onCurrentLocationAccessChanged() {
+    if (_locationGrant?.isValid != false) return;
+    _locationGrant = null;
+    if (_controller.isLocating || _controller.isCurrentLocationSelected) {
+      _request++;
+      _mayUseSelection = false;
+    }
+    _controller.discardCurrentLocation();
   }
 
   void _confirm() {
@@ -151,6 +183,8 @@ class _RecordLocationSearchPageState extends State<RecordLocationSearchPage> {
   @override
   void dispose() {
     _request++;
+    _consent.removeListener(_onCurrentLocationAccessChanged);
+    _auth.removeListener(_onCurrentLocationAccessChanged);
     _controller.removeListener(_controllerChanged);
     if (_ownsController) {
       _controller.dispose();

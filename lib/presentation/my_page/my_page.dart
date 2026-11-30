@@ -13,6 +13,7 @@ import '../auth/auth_error_message.dart';
 import '../auth/login_choice_page.dart';
 import '../common/top_card_notification.dart';
 import '../legal/policy_document_page.dart';
+import '../map/current_location_settings_page.dart';
 import '../personal_best/personal_best_page.dart';
 import '../profile/profile_settings_page.dart';
 import '../sync/outbox_page.dart';
@@ -366,6 +367,18 @@ class MyPage extends StatelessWidget {
                               onTap: () => Navigator.of(context).push<void>(
                                 MaterialPageRoute(
                                   builder: (_) => const AppInfoPage(),
+                                ),
+                              ),
+                            ),
+                            const Divider(height: 1, indent: 16, endIndent: 16),
+                            ListTile(
+                              leading: const Icon(Icons.my_location),
+                              title: const Text('현재 위치 설정'),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => Navigator.of(context).push<void>(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const CurrentLocationSettingsPage(),
                                 ),
                               ),
                             ),

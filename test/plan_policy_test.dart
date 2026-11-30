@@ -367,15 +367,22 @@ void main() {
     await authSession.logout();
 
     await tester.pumpWidget(const MaterialApp(home: SignupPage()));
-    await tester.tap(find.widgetWithText(OutlinedButton, '만 14세 이상'));
-    await tester.pumpAndSettle();
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), 'duplicate@example.com');
     await tester.enterText(fields.at(1), 'Password1');
     await tester.enterText(fields.at(2), 'Password1');
     await tester.enterText(fields.at(3), '닉네임');
-    await tester.tap(find.text('이용약관 동의 (필수)'));
-    await tester.tap(find.text('개인정보 처리방침 동의 (필수)'));
+    tester.testTextInput.hide();
+    for (final label in [
+      '만 14세 이상입니다 (필수)',
+      '이용약관 동의 (필수)',
+      '개인정보 처리방침 동의 (필수)',
+    ]) {
+      final checkbox = find.widgetWithText(CheckboxListTile, label);
+      await tester.ensureVisible(checkbox);
+      await tester.tap(checkbox);
+      await tester.pump();
+    }
     final submitButton = find.widgetWithText(FilledButton, '가입하기');
     await tester.scrollUntilVisible(
       submitButton,

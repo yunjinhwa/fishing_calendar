@@ -19,6 +19,30 @@ void main() {
     expect(gateway.timeout, const Duration(seconds: 12));
   });
 
+  test('withdrawal during the system prompt prevents reading GPS', () async {
+    var allowed = true;
+    final permissionRequested = Completer<void>();
+    final permissionResult = Completer<LocationPermission>();
+    platform.permission = LocationPermission.denied;
+    platform.permissionRequested = permissionRequested;
+    platform.permissionRequestFuture = permissionResult.future;
+    gateway = GeolocatorCurrentLocationGateway(
+      platform: platform,
+      isAllowed: () => allowed,
+    );
+
+    final request = gateway.currentLocation();
+    final result = expectLater(
+      request,
+      _failure(CurrentLocationFailure.denied),
+    );
+    await permissionRequested.future;
+    allowed = false;
+    permissionResult.complete(LocationPermission.whileInUse);
+    await result;
+    expect(platform.calls, ['service', 'permission', 'request']);
+  });
+
   test(
     'an existing foreground grant obtains one precise coordinate pair',
     () async {
@@ -242,6 +266,8 @@ class _LocationPlatform extends GeolocatorPlatform {
   bool serviceEnabled = true;
   LocationPermission permission = LocationPermission.whileInUse;
   LocationPermission requestResult = LocationPermission.whileInUse;
+  Completer<void>? permissionRequested;
+  Future<LocationPermission>? permissionRequestFuture;
   Position position = _position();
   Object? positionError;
   Future<Position>? positionFuture;
@@ -265,7 +291,8 @@ class _LocationPlatform extends GeolocatorPlatform {
   @override
   Future<LocationPermission> requestPermission() async {
     calls.add('request');
-    return requestResult;
+    permissionRequested?.complete();
+    return await permissionRequestFuture ?? requestResult;
   }
 
   @override

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fishing_build/data/maps/current_location_consent.dart';
 import 'package:fishing_build/data/maps/current_location_gateway.dart';
 import 'package:fishing_build/data/maps/map_location.dart';
 import 'package:fishing_build/data/maps/map_search_gateway.dart';
@@ -26,6 +27,15 @@ import 'support/test_database.dart';
 
 void main() {
   final auth = AuthSessionRepository.instance;
+  final consent = CurrentLocationConsent.instance;
+
+  Future<void> allowCurrentLocation() async {
+    final grant = await consent.allow(
+      consent.session!,
+      confirmedAtLeastFourteen: true,
+    );
+    expect(grant?.isValid, isTrue);
+  }
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -87,10 +97,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('inactive map and ungranted location never request GPS', (
-    tester,
-  ) async {
-    final gps = _LocationGateway();
+  testWidgets('map entry never calls GPS before app consent', (tester) async {
+    final gps = _LocationGateway()..permissionGranted = true;
     final controller = MapSelectionController(locationGateway: gps);
     final service = _ExternalService();
     var mapBuilds = 0;
@@ -120,7 +128,7 @@ void main() {
     expect(find.byKey(const ValueKey('fake-map')), findsOneWidget);
     expect(service.calls, ['부산 영도구 동삼동']);
     expect(gps.requests, 0);
-    expect(gps.permissionModes, [false]);
+    expect(gps.permissionModes, isEmpty);
 
     await tester.pumpWidget(page(false));
     await tester.pumpAndSettle();
@@ -132,6 +140,7 @@ void main() {
   testWidgets('granted location refreshes once on each map tab entry', (
     tester,
   ) async {
+    await allowCurrentLocation();
     final gps = _LocationGateway()..permissionGranted = true;
     final controller = MapSelectionController(locationGateway: gps);
     final service = _ExternalService();
@@ -186,9 +195,49 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'guest location requires age confirmation and a separate consent action',
+    (tester) async {
+      await auth.continueAsGuest();
+      final gps = _LocationGateway()..permissionGranted = true;
+      final controller = MapSelectionController(locationGateway: gps);
+      final service = _ExternalService();
+      await _openMap(
+        tester,
+        controller: controller,
+        externalDataService: service,
+      );
+      final initialCalls = [...service.calls];
+      expect(gps.permissionModes, isEmpty);
+
+      await tester.tap(find.byTooltip('현재 위치'));
+      await tester.pumpAndSettle();
+
+      final ageCheck = find.widgetWithText(CheckboxListTile, '만 14세 이상입니다');
+      final approve = find.widgetWithText(FilledButton, '동의하고 사용');
+      expect(tester.widget<CheckboxListTile>(ageCheck).value, isFalse);
+      expect(tester.widget<FilledButton>(approve).onPressed, isNull);
+      expect(gps.permissionModes, isEmpty);
+      expect(service.calls, initialCalls);
+
+      await tester.tap(ageCheck);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(approve).onPressed, isNotNull);
+      expect(gps.permissionModes, isEmpty);
+      expect(service.calls, initialCalls);
+
+      await tester.tap(approve);
+      await tester.pumpAndSettle();
+      expect(gps.permissionModes, [true]);
+      expect(controller.isCurrentLocationSelected, isTrue);
+      expect(service.calls, [...initialCalls, '현재 위치']);
+    },
+  );
+
   testWidgets('leaving the tab cancels an initial automatic location request', (
     tester,
   ) async {
+    await allowCurrentLocation();
     final pending = Completer<MapLocation>();
     final gps = _LocationGateway()
       ..permissionGranted = true
@@ -223,6 +272,60 @@ void main() {
     expect(controller.selection, same(original));
     expect(service.calls, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('revoking consent restores the place and ignores late GPS', (
+    tester,
+  ) async {
+    await allowCurrentLocation();
+    final manual = MapLocation(name: '직접 선택한 항구', latitude: 34, longitude: 127);
+    final pending = Completer<MapLocation>();
+    final gps = _LocationGateway()..permissionGranted = true;
+    final controller = MapSelectionController(
+      locationGateway: gps,
+      initialSelection: manual,
+    );
+    final service = _ExternalService();
+    Widget page(bool isActive) => MaterialApp(
+      home: MapPage(
+        waterAreaService: const FixedWaterAreaService(),
+        isActive: isActive,
+        controller: controller,
+        externalDataService: service,
+        mapBuilder: (_, _, _) => const SizedBox(),
+      ),
+    );
+    _prepareView(tester);
+    addTearDown(controller.dispose);
+    addTearDown(() async => tester.pumpWidget(const SizedBox.shrink()));
+
+    await tester.pumpWidget(page(true));
+    await tester.pumpAndSettle();
+    expect(controller.isCurrentLocationSelected, isTrue);
+    expect(service.calls, ['현재 위치']);
+    await tester.pumpWidget(page(false));
+    await tester.pumpAndSettle();
+    gps.onCurrent = () => pending.future;
+    await tester.pumpWidget(page(true));
+    await tester.pump();
+    expect(gps.requests, 2);
+    expect(controller.isLocating, isTrue);
+
+    expect(await consent.revoke(consent.session!), isTrue);
+    expect(controller.isLocating, isFalse);
+    expect(controller.isCurrentLocationSelected, isFalse);
+    expect(controller.selection, same(manual));
+    pending.complete(MapLocation(name: '늦은 GPS', latitude: 36, longitude: 128));
+    await tester.pumpAndSettle();
+    expect(controller.selection, same(manual));
+    expect(service.calls, ['현재 위치', manual.name]);
+
+    await tester.pumpWidget(page(false));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(page(true));
+    await tester.pumpAndSettle();
+    expect(gps.requests, 2);
+    expect(controller.selection, same(manual));
   });
 
   testWidgets(
