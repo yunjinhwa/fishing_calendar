@@ -104,15 +104,17 @@ void main() {
       ..registrationStarted = Completer<void>();
     auth.configureAuthGateway(gateway);
     await _openPage(tester, const SignupPage(returnToPrevious: true));
-    await tester.tap(find.widgetWithText(OutlinedButton, '만 14세 이상'));
-    await tester.pumpAndSettle();
     await _enterFields(tester, const {
       '이메일': 'existing@example.com',
       '비밀번호': 'Password1',
       '비밀번호 확인': 'Password1',
       '닉네임': 'New Member',
     });
-    for (final consent in ['이용약관 동의 (필수)', '개인정보 처리방침 동의 (필수)']) {
+    for (final consent in [
+      '만 14세 이상입니다 (필수)',
+      '이용약관 동의 (필수)',
+      '개인정보 처리방침 동의 (필수)',
+    ]) {
       final tile = find.widgetWithText(CheckboxListTile, consent);
       await tester.ensureVisible(tile);
       await tester.tap(tile);

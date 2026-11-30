@@ -1,9 +1,12 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:fishing_build/data/maps/current_location_consent.dart';
 import 'package:fishing_build/data/maps/current_location_gateway.dart';
 import 'package:fishing_build/data/maps/map_location.dart';
 import 'package:fishing_build/data/models/external_data.dart';
+import 'package:fishing_build/data/models/user_plan.dart';
+import 'package:fishing_build/data/repositories/auth_session_repository.dart';
 import 'package:fishing_build/data/services/external_data_service.dart';
 import 'package:fishing_build/data/services/network_status_service.dart';
 import 'package:fishing_build/data/tides/tide_models.dart';
@@ -16,6 +19,7 @@ import 'package:fishing_build/presentation/map/map_page.dart';
 import 'package:fishing_build/presentation/map/map_selection_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_water_area_service.dart';
 
@@ -42,6 +46,8 @@ void main() {
   late _Connectivity connectivity;
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    AuthSessionRepository.instance.clearMemoryOnlyForTesting();
     connectivity = _Connectivity();
     await network.resetForTesting(gateway: connectivity);
   });
@@ -54,7 +60,7 @@ void main() {
   testWidgets(
     'same selected location refreshes weather and water at ten minutes',
     (tester) async {
-      final harness = await _open(tester);
+      final harness = await _open(tester, currentLocationConsent: true);
       final firstWeather = _conditions(tester).weatherData;
       final firstWater = _conditions(tester).waterTemperatureObservation;
       expect(firstWeather, isNotNull);
@@ -108,7 +114,7 @@ void main() {
   testWidgets('frequent fresh resumes reuse data and the selected location', (
     tester,
   ) async {
-    final harness = await _open(tester);
+    final harness = await _open(tester, currentLocationConsent: true);
     final initialWeather = _conditions(tester).weatherData;
     final initialWater = _conditions(tester).waterTemperatureObservation;
 
@@ -130,7 +136,7 @@ void main() {
   testWidgets('elapsed background time refreshes once on resume without GPS', (
     tester,
   ) async {
-    final harness = await _open(tester);
+    final harness = await _open(tester, currentLocationConsent: true);
     await _lifecycle(tester, AppLifecycleState.paused);
     await _advance(tester, harness.clock, const Duration(minutes: 12));
     expect(harness.weather.locations, [_sea]);
@@ -399,12 +405,21 @@ void main() {
 
 Future<_Harness> _open(
   WidgetTester tester, {
+  bool currentLocationConsent = false,
   DateTime? now,
   _Clock? clock,
   _Weather? weather,
   _Water? water,
   bool isActive = true,
 }) async {
+  if (currentLocationConsent) {
+    await AuthSessionRepository.instance.setSessionForTesting(
+      plan: UserPlan.free,
+      email: 'map-freshness@example.com',
+    );
+    final consent = CurrentLocationConsent.instance;
+    await consent.allow(consent.session!, confirmedAtLeastFourteen: true);
+  }
   _setLifecycle(tester, AppLifecycleState.resumed);
   await NetworkStatusService.instance.initialize();
   tester.view.physicalSize = const Size(1000, 2600);

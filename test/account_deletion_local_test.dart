@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:fishing_build/data/local/app_database.dart';
 import 'package:fishing_build/data/local/local_data_store.dart';
+import 'package:fishing_build/data/maps/current_location_consent.dart';
 import 'package:fishing_build/data/models/conflict_item.dart';
 import 'package:fishing_build/data/models/fishing_record.dart';
 import 'package:fishing_build/data/models/outbox_item.dart';
@@ -199,6 +200,16 @@ void main() {
       await prefs.setString('auth_plan', 'paid');
       await prefs.setString('auth_email', email);
       await prefs.setString('auth_member_id', firebaseUid);
+      final deletedConsentKey = CurrentLocationConsent.preferenceKey(ownerKey);
+      final deletedOldConsentKey = CurrentLocationConsent.previousPreferenceKey(
+        ownerKey,
+      );
+      final retainedConsentKey = CurrentLocationConsent.preferenceKey(
+        retainedOwner,
+      );
+      await prefs.setInt(deletedConsentKey, 1);
+      await prefs.setInt(deletedOldConsentKey, 1);
+      await prefs.setInt(retainedConsentKey, 1);
       await prefs.setString(
         'auth_firebase_nicknames_v1',
         jsonEncode(<String, String>{firebaseUid: '삭제대상'}),
@@ -229,6 +240,9 @@ void main() {
       expect(prefs.getString('auth_email'), isNull);
       expect(prefs.getString('auth_firebase_nicknames_v1'), isNull);
       expect(prefs.getString('account_deletion_local_cleanup_v1'), isNull);
+      expect(prefs.containsKey(deletedConsentKey), isFalse);
+      expect(prefs.containsKey(deletedOldConsentKey), isFalse);
+      expect(prefs.getInt(retainedConsentKey), 1);
     },
   );
 

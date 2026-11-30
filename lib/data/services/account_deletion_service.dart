@@ -8,6 +8,7 @@ import '../local/data_owner_key.dart';
 import '../local/local_data_migration_service.dart';
 import '../local/local_data_store.dart';
 import '../local/local_identity_migration_service.dart';
+import '../maps/current_location_consent.dart';
 import '../photos/record_photo_file_store.dart';
 import '../repositories/auth_session_repository.dart';
 import '../repositories/conflict_repository.dart';
@@ -201,7 +202,7 @@ class AccountDeletionService {
       }
     });
 
-    await _removeOwnerFromLegacyPreferences(ownerKeys);
+    await _removeOwnerPreferences(ownerKeys);
     for (final ownerKey in ownerKeys) {
       await _recordRepository.reloadOwner(ownerKey);
       await _outboxRepository.reloadOwner(ownerKey);
@@ -209,8 +210,20 @@ class AccountDeletionService {
     }
   }
 
-  Future<void> _removeOwnerFromLegacyPreferences(Set<String> ownerKeys) async {
+  Future<void> _removeOwnerPreferences(Set<String> ownerKeys) async {
     final prefs = await SharedPreferences.getInstance();
+    for (final ownerKey in ownerKeys) {
+      for (final key in [
+        CurrentLocationConsent.preferenceKey(ownerKey),
+        CurrentLocationConsent.previousPreferenceKey(ownerKey),
+      ]) {
+        if (!await prefs.remove(key)) {
+          throw StateError(
+            'Failed to clear the deleted account location setting.',
+          );
+        }
+      }
+    }
     for (final key in <String>[
       LocalDataMigrationService.scopedRecordsPreferencesKey,
       LocalDataMigrationService.scopedOutboxPreferencesKey,

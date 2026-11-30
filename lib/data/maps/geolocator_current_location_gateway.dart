@@ -9,22 +9,28 @@ import 'map_location.dart';
 class GeolocatorCurrentLocationGateway implements CurrentLocationGateway {
   GeolocatorCurrentLocationGateway({
     GeolocatorPlatform? platform,
+    bool Function()? isAllowed,
     this.timeout = const Duration(seconds: 12),
-  }) : _platform = platform ?? GeolocatorPlatform.instance;
+  }) : _platform = platform ?? GeolocatorPlatform.instance,
+       _isAllowed = isAllowed;
 
   final GeolocatorPlatform _platform;
+  final bool Function()? _isAllowed;
   final Duration timeout;
 
   @override
   Future<MapLocation> currentLocation({bool requestPermission = true}) async {
     try {
+      _requireAllowed();
       if (!await _platform.isLocationServiceEnabled()) {
         throw const CurrentLocationException(
           CurrentLocationFailure.serviceDisabled,
         );
       }
+      _requireAllowed();
       var permission = await _platform.checkPermission();
       if (permission == LocationPermission.denied && requestPermission) {
+        _requireAllowed();
         permission = await _platform.requestPermission();
       }
       if (permission == LocationPermission.deniedForever) {
@@ -41,6 +47,7 @@ class GeolocatorCurrentLocationGateway implements CurrentLocationGateway {
           CurrentLocationFailure.unavailable,
         );
       }
+      _requireAllowed();
       final position = await _platform
           .getCurrentPosition(
             locationSettings: LocationSettings(
@@ -67,6 +74,12 @@ class GeolocatorCurrentLocationGateway implements CurrentLocationGateway {
     } on Object {
       // Includes unavailable plugins and malformed platform coordinates.
       throw const CurrentLocationException(CurrentLocationFailure.unavailable);
+    }
+  }
+
+  void _requireAllowed() {
+    if (_isAllowed?.call() == false) {
+      throw const CurrentLocationException(CurrentLocationFailure.denied);
     }
   }
 

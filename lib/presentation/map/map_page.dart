@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/maps/current_location_consent.dart';
 import '../../data/maps/current_location_gateway.dart';
 import '../../data/maps/geolocator_current_location_gateway.dart';
 import '../../data/maps/kakao_map_configuration.dart';
@@ -11,6 +12,7 @@ import '../../data/maps/open_map_water_service.dart';
 import '../../data/maps/water_area.dart';
 import '../../data/maps/water_area_service.dart';
 import '../../data/models/external_data.dart';
+import '../../data/repositories/auth_session_repository.dart';
 import '../../data/services/external_data_service.dart';
 import '../../data/services/kma_weather_service.dart';
 import '../../data/services/network_status_service.dart';
@@ -24,6 +26,7 @@ import '../../data/water_temperature/water_temperature_service.dart';
 import '../auth/auth_access_guard.dart';
 import '../common/record_action_footer.dart';
 import '../record/record_form_page.dart';
+import 'current_location_consent_dialog.dart';
 import 'kakao_map_canvas.dart';
 import 'map_detail_page.dart';
 import 'map_selection_controller.dart';
@@ -67,6 +70,9 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
   final _searchController = TextEditingController();
   final _resultsScrollController = ScrollController(keepScrollOffset: false);
   final _network = NetworkStatusService.instance;
+  final _consent = CurrentLocationConsent.instance;
+  final _auth = AuthSessionRepository.instance;
+  CurrentLocationGrant? _locationGrant;
   late final MapSelectionController _controller;
   late final ExternalDataService _externalService;
   late final WaterAreaService _waterAreaService;
@@ -139,7 +145,9 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
     _controller =
         widget.controller ??
         MapSelectionController(
-          locationGateway: GeolocatorCurrentLocationGateway(),
+          locationGateway: GeolocatorCurrentLocationGateway(
+            isAllowed: () => _locationGrant?.isValid == true,
+          ),
         );
     _externalService = widget.externalDataService ?? KmaWeatherService.instance;
     _waterAreaService = widget.waterAreaService ?? OpenMapWaterService.instance;
@@ -149,6 +157,8 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
     _wasDisconnected = _network.isDisconnected;
     _controller.addListener(_onSelectionChanged);
     _network.addListener(_onNetworkChanged);
+    _consent.addListener(_onCurrentLocationAccessChanged);
+    _auth.addListener(_onCurrentLocationAccessChanged);
     if (widget.isActive) _locateOnEntry();
   }
 
@@ -256,13 +266,54 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
           revision != _locationEntryRevision) {
         return;
       }
-      await _controller.useCurrentLocation(requestPermission: false);
+      final selection = _controller.selection;
+      final grant = await _consent.activeGrant();
+      if (!mounted ||
+          !widget.isActive ||
+          !_isForeground ||
+          revision != _locationEntryRevision) {
+        return;
+      }
+      if (grant != null &&
+          grant.isValid &&
+          identical(selection, _controller.selection) &&
+          !_controller.isSearching &&
+          !_controller.isResolving &&
+          !_controller.isLocating) {
+        _locationGrant = grant;
+        await _controller.useCurrentLocation(
+          requestPermission: false,
+          isAllowed: () => grant.isValid,
+        );
+      }
       if (!mounted || !widget.isActive || revision != _locationEntryRevision) {
         return;
       }
-      await _fetchExternalData();
-      await _classifyWaterArea();
+      await Future.wait<void>([_fetchExternalData(), _classifyWaterArea()]);
     });
+  }
+
+  Future<void> _useCurrentLocation() async {
+    final revision = ++_locationEntryRevision;
+    final selection = _controller.selection;
+    final grant = await requestCurrentLocationConsent(context);
+    if (!mounted ||
+        !widget.isActive ||
+        !_isForeground ||
+        revision != _locationEntryRevision ||
+        !identical(selection, _controller.selection) ||
+        grant == null ||
+        !grant.isValid) {
+      return;
+    }
+    _locationGrant = grant;
+    await _controller.useCurrentLocation(isAllowed: () => grant.isValid);
+  }
+
+  void _onCurrentLocationAccessChanged() {
+    if (_locationGrant?.isValid != false) return;
+    _locationGrant = null;
+    _controller.discardCurrentLocation();
   }
 
   void _onSelectionChanged() {
@@ -629,6 +680,8 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
     _locationEntryRevision++;
     _externalRevision++;
     _network.removeListener(_onNetworkChanged);
+    _consent.removeListener(_onCurrentLocationAccessChanged);
+    _auth.removeListener(_onCurrentLocationAccessChanged);
     _controller.removeListener(_onSelectionChanged);
     _controller.cancelPendingLocation();
     _controller.setGateway(null);
@@ -769,9 +822,7 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
                             ),
                             onPressed: _controller.isLocating
                                 ? null
-                                : () => unawaited(
-                                    _controller.useCurrentLocation(),
-                                  ),
+                                : _useCurrentLocation,
                             icon: const Icon(Icons.my_location),
                           ),
                         ),

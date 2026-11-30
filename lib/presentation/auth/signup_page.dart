@@ -25,8 +25,6 @@ class SignupPage extends StatefulWidget {
   State<SignupPage> createState() => _SignupPageState();
 }
 
-enum _SignupAge { underFourteen, fourteenOrOlder }
-
 class _SignupPageState extends State<SignupPage> {
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
@@ -36,7 +34,7 @@ class _SignupPageState extends State<SignupPage> {
   bool agreeTerms = false;
   bool agreePrivacy = false;
   bool isSubmitting = false;
-  _SignupAge? _age;
+  bool _ageChecked = false;
 
   @override
   void dispose() {
@@ -57,19 +55,6 @@ class _SignupPageState extends State<SignupPage> {
         ),
       ),
     );
-  }
-
-  void _resetAge() {
-    FocusScope.of(context).unfocus();
-    emailController.clear();
-    passwordController.clear();
-    passwordConfirmController.clear();
-    nicknameController.clear();
-    setState(() {
-      _age = null;
-      agreeTerms = false;
-      agreePrivacy = false;
-    });
   }
 
   Future<void> _openLogin() async {
@@ -94,7 +79,7 @@ class _SignupPageState extends State<SignupPage> {
   }
 
   Future<void> signup() async {
-    if (isSubmitting || _age != _SignupAge.fourteenOrOlder) return;
+    if (isSubmitting || !_ageChecked) return;
 
     final email = emailController.text.trim();
     final password = passwordController.text;
@@ -222,61 +207,12 @@ class _SignupPageState extends State<SignupPage> {
 
   @override
   Widget build(BuildContext context) {
-    final showSignupForm = _age == _SignupAge.fourteenOrOlder;
     return PopScope(
       canPop: !isSubmitting,
       child: Scaffold(
-        appBar: AppBar(
-          backgroundColor: Colors.white,
-          actions: [
-            if (showSignupForm)
-              TextButton(
-                onPressed: isSubmitting ? null : _resetAge,
-                child: const Text('연령 다시 선택'),
-              ),
-          ],
-        ),
-        body: SafeArea(
-          child: showSignupForm ? _signupForm(context) : _ageStep(context),
-        ),
+        appBar: AppBar(backgroundColor: Colors.white),
+        body: SafeArea(child: _signupForm(context)),
       ),
-    );
-  }
-
-  Widget _ageStep(BuildContext context) {
-    final theme = Theme.of(context);
-    final isUnderFourteen = _age == _SignupAge.underFourteen;
-    return ListView(
-      key: ValueKey(_age),
-      padding: const EdgeInsets.all(24),
-      children: [
-        const SizedBox(height: 12),
-        Text(
-          isUnderFourteen ? '회원가입은 만 14세 이상부터 가능해요' : '회원가입',
-          style: theme.textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        if (isUnderFourteen) ...[
-          const SizedBox(height: 24),
-          OutlinedButton(onPressed: _resetAge, child: const Text('돌아가기')),
-        ] else ...[
-          const SizedBox(height: 12),
-          Text('현재 연령을 선택해 주세요.', style: theme.textTheme.bodyLarge),
-          const SizedBox(height: 24),
-          OutlinedButton(
-            onPressed: () => setState(() => _age = _SignupAge.underFourteen),
-            child: const Text('만 14세 미만'),
-          ),
-          const SizedBox(height: 8),
-          OutlinedButton(
-            onPressed: () => setState(() => _age = _SignupAge.fourteenOrOlder),
-            child: const Text('만 14세 이상'),
-          ),
-        ],
-        const SizedBox(height: 24),
-        _loginLink(),
-      ],
     );
   }
 
@@ -293,7 +229,7 @@ class _SignupPageState extends State<SignupPage> {
   );
 
   Widget _signupForm(BuildContext context) => ListView(
-    key: const ValueKey(_SignupAge.fourteenOrOlder),
+    key: const ValueKey('signup-form'),
     padding: const EdgeInsets.all(24),
     children: [
       const SizedBox(height: 12),
@@ -349,6 +285,16 @@ class _SignupPageState extends State<SignupPage> {
       ),
       const SizedBox(height: 16),
 
+      CheckboxListTile(
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        title: const Text('만 14세 이상입니다 (필수)'),
+        value: _ageChecked,
+        onChanged: isSubmitting
+            ? null
+            : (value) => setState(() => _ageChecked = value == true),
+      ),
+
       Row(
         children: [
           Expanded(
@@ -403,7 +349,7 @@ class _SignupPageState extends State<SignupPage> {
       SizedBox(
         width: double.infinity,
         child: FilledButton(
-          onPressed: isSubmitting ? null : signup,
+          onPressed: isSubmitting || !_ageChecked ? null : signup,
           child: Text(isSubmitting ? '가입 중...' : '가입하기'),
         ),
       ),

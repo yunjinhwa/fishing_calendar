@@ -16,6 +16,7 @@ class MapSelectionController extends ChangeNotifier {
   final CurrentLocationGateway _locationGateway;
   MapSearchGateway? _gateway;
   MapLocation _selection;
+  MapLocation? _selectionBeforeCurrentLocation;
   List<MapLocation> _results = const [];
   bool _isSearching = false;
   bool _isLocating = false;
@@ -34,6 +35,7 @@ class MapSelectionController extends ChangeNotifier {
   bool get isResolving => _isResolving;
   String? get errorMessage => _errorMessage;
   CurrentLocationFailure? get locationFailure => _locationFailure;
+  bool get isCurrentLocationSelected => _selectionBeforeCurrentLocation != null;
   bool get isMapReady => _gateway != null;
 
   void setGateway(MapSearchGateway? gateway) {
@@ -86,6 +88,7 @@ class MapSelectionController extends ChangeNotifier {
       if (_results.isEmpty) {
         _errorMessage = '검색 결과가 없습니다. 다른 장소나 주소로 검색해 주세요.';
       } else {
+        _selectionBeforeCurrentLocation = null;
         _selection = _results.first;
       }
     } on Object {
@@ -105,6 +108,9 @@ class MapSelectionController extends ChangeNotifier {
   }) {
     if (_disposed) return;
     _beginPointSelection(preserveSearchResults: preserveSearchResults);
+    if (!identical(location, _selection)) {
+      _selectionBeforeCurrentLocation = null;
+    }
     _selection = location;
     notifyListeners();
   }
@@ -118,6 +124,7 @@ class MapSelectionController extends ChangeNotifier {
         latitude: latitude,
         longitude: longitude,
       );
+      _selectionBeforeCurrentLocation = null;
     } on ArgumentError {
       _errorMessage = '올바른 지도 위치를 선택해 주세요.';
       notifyListeners();
@@ -126,24 +133,28 @@ class MapSelectionController extends ChangeNotifier {
     await _resolveSelection(_selection, revision);
   }
 
-  Future<void> useCurrentLocation({bool requestPermission = true}) async {
-    if (_disposed) return;
+  Future<void> useCurrentLocation({
+    bool requestPermission = true,
+    bool Function()? isAllowed,
+  }) async {
+    if (_disposed || isAllowed?.call() == false) return;
     final revision = _beginPointSelection();
     bool current() => !_disposed && revision == _selectionRevision;
     _isLocating = true;
     notifyListeners();
     try {
-      if (!current()) return;
+      if (!current() || isAllowed?.call() == false) return;
       final point = await _locationGateway.currentLocation(
         requestPermission: requestPermission,
       );
-      if (!current()) return;
+      if (!current() || isAllowed?.call() == false) return;
       if (!point.hasCoordinates) {
         throw const CurrentLocationException(
           CurrentLocationFailure.unavailable,
         );
       }
       _isLocating = false;
+      _selectionBeforeCurrentLocation ??= _selection;
       _selection = point;
       await _resolveSelection(point, revision);
     } on CurrentLocationException catch (error) {
@@ -165,6 +176,19 @@ class MapSelectionController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  void discardCurrentLocation() {
+    if (_disposed) return;
+    final previous = _selectionBeforeCurrentLocation;
+    if (!_isLocating && previous == null && _locationFailure == null) return;
+    _cancelPointWork();
+    if (_locationFailure != null) _resetErrors();
+    if (previous != null) {
+      _selection = previous;
+      _selectionBeforeCurrentLocation = null;
+    }
+    notifyListeners();
   }
 
   void cancelPendingLocation() {
