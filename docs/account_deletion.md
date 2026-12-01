@@ -33,14 +33,50 @@
 
 - Firebase UID
 - 스키마 버전
-- `REQUESTED` 상태
+- `REQUESTED` 또는 `COMPLETED` 상태
 - 요청 시각
+- 운영자가 Auth 계정과 관련 서버 데이터의 삭제를 확인한 시각(`completedAt`, 완료 상태에만 저장)
 
-이 표식은 다른 기기나 오래된 인증 토큰이 데이터를 다시 만드는 것을 막기 위해 클라이언트에서 수정하거나 삭제할 수 없다. 이메일, 닉네임, 기록, 사진은 포함하지 않는다. 운영 백엔드를 도입하면 보존 기간에 따라 관리자 권한으로 정리해야 한다.
+이 표식은 이미 발급된 인증 토큰으로 기록·프로필이 다시 만들어지는 것을 막는다. 클라이언트는 표식의 상태를 바꾸거나 삭제할 수 없다. 이메일, 닉네임, 기록, 사진은 포함하지 않는다.
+
+## 관리자 완료 확인과 파기
+
+앱에서 탈퇴했거나 운영자가 [웹 삭제 요청](web_account_deletion_request.md)을 처리한 UID에 대해 실행한다. 도구는 Firebase Authentication 계정과 Firestore의 사용자 상위 문서·기록·동기화 영수증·권한·프로필·닉네임 예약이 모두 사라졌는지 확인한다. 남은 데이터가 있으면 해당 UID의 처리를 이어서 완료한 뒤 다시 확인한다.
+
+운영 권한으로 로그인한 Google Cloud CLI 환경에서 Node.js 20 이상으로 실행한다. Auth 계정 조회와 Firestore 문서 조회·수정·삭제 권한이 필요하다. 아래 예시는 Google Cloud Shell 기준이다.
+
+```bash
+read -r -p 'Firebase Authentication UID: ' ACCOUNT_UID
+export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+node tool/account_deletion_retention.mjs verify --project fishingbuild --uid "$ACCOUNT_UID"
+node tool/account_deletion_retention.mjs verify --project fishingbuild --uid "$ACCOUNT_UID" --apply
+```
+
+`--apply` 없이 실행하면 서버 문서를 바꾸지 않는다. 적용하면 `REQUESTED` 표식에 `COMPLETED` 상태와 Firestore 서버 시각을 기록한다. 같은 표식에 완료 확인을 다시 적용해도 완료 시각은 유지한다.
+
+운영 보유기간이 확정되고 완료 확인 시각부터 그 기간이 지난 경우에만 파기한다. 도구의 하한은 65분으로, Firebase ID 토큰 수명 60분에 5분의 여유를 둔 기술 기준이다. 삭제된 UID는 관리자 도구로 재사용하지 않는다. [Firebase 세션 관리](https://firebase.google.com/docs/auth/admin/manage-sessions)
+
+```bash
+read -r -p '확정된 보유기간(분): ' RETENTION_MINUTES
+node tool/account_deletion_retention.mjs purge --project fishingbuild --uid "$ACCOUNT_UID" --retain-minutes "$RETENTION_MINUTES"
+node tool/account_deletion_retention.mjs purge --project fishingbuild --uid "$ACCOUNT_UID" --retain-minutes "$RETENTION_MINUTES" --apply
+unset GOOGLE_OAUTH_ACCESS_TOKEN
+```
+
+파기 전 서버 데이터와 Auth 계정을 다시 확인한다. 검증한 문서가 중간에 바뀌면 파기가 실패한다. 앱 탈퇴 표식과 웹 접수 문서가 함께 남아 있으면 한 번에 파기한다. 자동 만료나 예약 실행은 설정하지 않는다.
+
+관리 도구와 규칙은 데모 프로젝트에서 함께 확인할 수 있다.
+
+```powershell
+& "$env:APPDATA\npm\firebase.cmd" emulators:exec --only 'auth,firestore' `
+  --project demo-fishing-retain 'node tool/account_deletion_retention_emulator_smoke.mjs'
+```
 
 ## 현재 한계
 
 Firestore 컬렉션 삭제는 클라이언트에서 작은 배치로 수행하므로 전체 작업이 하나의 원자적 트랜잭션은 아니다. 네트워크가 끊기면 일부 삭제가 끝난 상태로 멈출 수 있으며, 사용자는 같은 계정으로 다시 인증해 나머지 작업을 완료해야 한다. 결제 및 운영 백엔드를 도입할 때는 Admin SDK에서 계정 상태 전환, 결제 권한 종료, 데이터 보존 기간, Firebase Auth 삭제를 함께 처리하는 방식으로 교체한다.
+
+표식 파기 후 다른 기기가 연결되면 앱은 Firestore 인증 오류에 대해 Firebase Auth의 계정 상태를 재확인한다. Auth에서 계정이 없다고 확인한 경우 해당 계정의 기기 데이터를 정리한다. 기기에 자격 증명이 이미 사라졌거나 인증 오류만으로 삭제 여부를 확인할 수 없으면 로컬 파일이 남을 수 있다. 해당 계정의 데이터는 다른 계정에서 열거나 동기화할 수 없다. [Firebase Auth 사용자 상태 확인](https://firebase.google.com/docs/auth/flutter/start)
 
 ## 배포
 

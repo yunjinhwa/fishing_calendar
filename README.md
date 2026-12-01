@@ -221,6 +221,8 @@ flutter run
 
 앱 외부의 회원 탈퇴 요청은 Firebase Hosting의 공개 양식에서 접수합니다. 기존 계정으로 본인 확인을 거친 요청을 운영자가 처리합니다. [웹 접수 및 운영 절차](docs/web_account_deletion_request.md)
 
+운영자는 계정과 서버 데이터의 삭제를 검증해 완료 시각을 기록하고, 확정된 보유기간이 지난 뒤 탈퇴 표식과 웹 접수 문서를 정리합니다. [완료 확인과 파기](docs/account_deletion.md#관리자-완료-확인과-파기)
+
 ```bash
 flutter run --dart-define=FIREBASE_AUTH_ENABLED=true
 ```
