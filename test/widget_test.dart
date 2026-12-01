@@ -4,6 +4,7 @@ import 'package:fishing_build/data/models/user_plan.dart';
 import 'package:fishing_build/data/repositories/auth_session_repository.dart';
 import 'package:fishing_build/data/repositories/fishing_record_repository.dart';
 import 'package:fishing_build/presentation/calendar/calendar_page.dart';
+import 'package:fishing_build/presentation/calendar/daily_record_list_page.dart';
 import 'package:fishing_build/presentation/common/record_action_footer.dart';
 import 'package:fishing_build/presentation/common/top_card_notification.dart';
 import 'package:fishing_build/presentation/record/record_detail_page.dart';
@@ -30,6 +31,70 @@ void main() {
     await tester.pumpWidget(const FishingBuildApp());
 
     expect(find.byIcon(Icons.phishing), findsOneWidget);
+  });
+
+  testWidgets('system back returns from calendar pages to the selected month', (
+    tester,
+  ) async {
+    await AuthSessionRepository.instance.setSessionForTesting(
+      plan: UserPlan.free,
+      email: 'calendar-back@example.com',
+    );
+    await tester.pumpWidget(const MaterialApp(home: AppShell()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('다음 달'));
+    await tester.pumpAndSettle();
+    final now = DateTime.now();
+    final month = DateTime(now.year, now.month + 1);
+    final dayKey = '${month.year}-${month.month.toString().padLeft(2, '0')}-05';
+    final visibleMonth = find.text('${month.year}년 ${month.month}월');
+    expect(visibleMonth, findsOneWidget);
+
+    for (final (target, isSummary) in [
+      (ValueKey('calendar-day-$dayKey'), false),
+      (const ValueKey('calendar-today-open'), true),
+    ]) {
+      await tester.tap(find.byKey(target));
+      await tester.pumpAndSettle();
+      final list = find.byType(DailyRecordListPage);
+      expect(
+        tester.widget<DailyRecordListPage>(list).isTodaySummary,
+        isSummary,
+      );
+
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await tester.pumpAndSettle();
+      expect(list, findsNothing);
+      expect(visibleMonth, findsOneWidget);
+    }
+
+    expect(await tester.binding.handlePopRoute(), isFalse);
+  });
+
+  testWidgets('system back ignores the calendar stack on a different tab', (
+    tester,
+  ) async {
+    await AuthSessionRepository.instance.setSessionForTesting(
+      plan: UserPlan.free,
+      email: 'inactive-calendar-back@example.com',
+    );
+    await tester.pumpWidget(
+      const MaterialApp(home: PopScope(canPop: false, child: AppShell())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('calendar-today-open')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, '기록'));
+    await tester.pumpAndSettle();
+
+    final hiddenList = find.byType(DailyRecordListPage, skipOffstage: false);
+    expect(hiddenList, findsOneWidget);
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(hiddenList, findsOneWidget);
+    expect(find.byType(DailyRecordListPage), findsNothing);
   });
 
   testWidgets(
