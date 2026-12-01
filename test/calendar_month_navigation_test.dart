@@ -71,25 +71,42 @@ void main() {
   testWidgets('short drags and vertical scrolling do not change the month', (
     tester,
   ) async {
-    await _open(tester, month: DateTime(2026, 11), size: const Size(360, 640));
+    for (var index = 0; index < 3; index++) {
+      await records.addRecord(
+        FishingRecord(
+          id: 'month-swipe-scroll-$index',
+          location: 'Harbor',
+          genreName: '루어',
+          startAt: DateTime(2026, 11, 30, 18, index),
+          endAt: DateTime(2026, 12, 1, 3),
+        ),
+      );
+    }
+    // Overlapping records extend the grid in both months on a short screen.
+    await _open(tester, month: DateTime(2026, 11), size: const Size(360, 560));
+    final scrollable = find.descendant(
+      of: _grid,
+      matching: find.byType(Scrollable),
+    );
+    ScrollPosition position() =>
+        tester.state<ScrollableState>(scrollable).position;
+
+    expect(position().maxScrollExtent, greaterThan(0));
+    expect(position().pixels, 0);
     await tester.drag(_grid, const Offset(30, 0));
     await tester.pumpAndSettle();
     _expectMonth(2026, 11);
     expect(find.byType(DailyRecordListPage), findsNothing);
 
-    Finder scrollable() =>
-        find.descendant(of: _grid, matching: find.byType(Scrollable)).first;
     await tester.drag(_grid, const Offset(0, -180));
     await tester.pumpAndSettle();
     _expectMonth(2026, 11);
-    expect(
-      tester.state<ScrollableState>(scrollable()).position.pixels,
-      greaterThan(0),
-    );
+    expect(position().pixels, greaterThan(0));
     await tester.drag(_grid, const Offset(-200, 0));
     await tester.pumpAndSettle();
     _expectMonth(2026, 12);
-    expect(tester.state<ScrollableState>(scrollable()).position.pixels, 0);
+    expect(position().maxScrollExtent, greaterThan(0));
+    expect(position().pixels, 0);
     expect(tester.takeException(), isNull);
   });
 
