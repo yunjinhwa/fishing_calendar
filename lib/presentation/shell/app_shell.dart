@@ -70,6 +70,7 @@ class _AppShellState extends State<AppShell> {
       _TabNavigator(
         navigatorKey: calendarNavigatorKey,
         noticeObserver: _calendarNoticeObserver,
+        isActive: selectedIndex == 0,
         child: CalendarPage(
           key: ValueKey('calendar-$calendarRefreshKey'),
           isActive: selectedIndex == 0,
@@ -240,27 +241,35 @@ class _AppShellState extends State<AppShell> {
 class _TabNavigator extends StatelessWidget {
   final GlobalKey<NavigatorState> navigatorKey;
   final NavigatorObserver noticeObserver;
+  final bool isActive;
   final Widget child;
 
   const _TabNavigator({
     required this.navigatorKey,
     required this.child,
     required this.noticeObserver,
+    required this.isActive,
   });
 
   @override
   Widget build(BuildContext context) {
     return _TabPage(
       page: child,
-      child: Navigator(
-        key: navigatorKey,
-        observers: [noticeObserver],
-        onGenerateRoute: (settings) {
-          return MaterialPageRoute(
-            builder: (context) =>
-                context.dependOnInheritedWidgetOfExactType<_TabPage>()!.page,
-          );
-        },
+      child: NavigatorPopHandler<Object?>(
+        enabled: isActive,
+        onPopWithResult: isActive
+            ? (result) => unawaited(navigatorKey.currentState?.maybePop(result))
+            : null,
+        child: Navigator(
+          key: navigatorKey,
+          observers: [noticeObserver],
+          onGenerateRoute: (settings) {
+            return MaterialPageRoute(
+              builder: (context) =>
+                  context.dependOnInheritedWidgetOfExactType<_TabPage>()!.page,
+            );
+          },
+        ),
       ),
     );
   }
