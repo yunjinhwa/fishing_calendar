@@ -450,6 +450,9 @@ class FirebaseAuthGateway implements AuthGateway, NicknameProfileGateway {
           .get(const firestore.GetOptions(source: firestore.Source.server));
       return snapshot.exists;
     } on FirebaseException catch (error, stackTrace) {
+      if (await _confirmsMissingAuthUser(user, error)) {
+        throw const ConfirmedAccountDeletion();
+      }
       throw _mapFirestoreError(error, stackTrace);
     } on Object catch (error, stackTrace) {
       throw _unknownFailure(error, stackTrace);
@@ -474,11 +477,33 @@ class FirebaseAuthGateway implements AuthGateway, NicknameProfileGateway {
         yield snapshot.exists;
       }
     } on FirebaseException catch (error, stackTrace) {
+      if (await _confirmsMissingAuthUser(user, error)) {
+        yield true;
+        return;
+      }
       throw _mapFirestoreError(error, stackTrace);
     } on AuthFailure {
       rethrow;
     } on Object catch (error, stackTrace) {
       throw _unknownFailure(error, stackTrace);
+    }
+  }
+
+  Future<bool> _confirmsMissingAuthUser(
+    firebase.User user,
+    FirebaseException firestoreError,
+  ) async {
+    if ((firestoreError.code != 'permission-denied' &&
+            firestoreError.code != 'unauthenticated') ||
+        _auth.currentUser?.uid != user.uid) {
+      return false;
+    }
+    try {
+      await user.reload();
+      return false;
+    } on firebase.FirebaseAuthException catch (error) {
+      // Invalid credentials alone do not establish that local data may be erased.
+      return error.code == 'user-not-found';
     }
   }
 

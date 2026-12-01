@@ -13,9 +13,9 @@ Firebase Hosting의 `/account-deletion/`에서 낚시 캘린더 계정과 서버
 
 1. Firestore의 `web_account_deletion_requests`를 주기적으로 확인한다. 요청 문서 ID와 Authentication의 UID를 대조하고, `user_profiles/{uid}`에서 닉네임 키를 확인한다.
 2. `account_deletion_requests/{uid}`에 `uid` 문자열, `schemaVersion` 숫자 `1`, `status` 문자열 `REQUESTED`, `requestedAt` Timestamp를 기록한다. 웹 요청의 서버 접수 시각을 사용한다. 기존 표식이 있으면 그 상태에서 이어서 처리한다.
-3. 같은 UID의 `users/{uid}/records`, `users/{uid}/sync_receipts`에 남은 문서와 `plan_entitlements/{uid}`를 정리한다. 빈 상위 문서만 삭제하면 하위 컬렉션이 남을 수 있으므로, Firebase Console에서 하위 문서가 비었는지 함께 확인한다. [Firestore 데이터 삭제 안내](https://firebase.google.com/docs/firestore/manage-data/delete-data)
+3. 같은 UID의 `users/{uid}/records`, `users/{uid}/sync_receipts`에 남은 문서와 `plan_entitlements/{uid}`를 정리한다. 하위 컬렉션을 먼저 확인하고 `users/{uid}` 상위 문서가 존재하면 함께 정리한다. [Firestore 데이터 삭제 안내](https://firebase.google.com/docs/firestore/manage-data/delete-data)
 4. 해당 UID의 `user_profiles` 문서와 동일한 UID에 속한 `nickname_claims` 문서를 정리한다. 데이터 정리를 확인한 뒤 동일한 UID의 Firebase Authentication 계정을 삭제한다.
-5. 관련 데이터와 계정 삭제를 확인한 뒤 웹 접수 문서를 정리한다. 일부 단계가 실패하면 접수 문서를 보존하고 같은 UID에서 이어서 처리한다. 기존 탈퇴 표식은 오래된 인증 세션의 데이터 재생성을 막기 위해 남아 있다.
+5. 관리자 도구로 관련 데이터와 Auth 계정 삭제를 확인하고 완료 시각을 기록한다. 처리에 실패한 요청은 같은 UID에서 이어서 처리한다. 보유기간이 지나면 관리자 도구로 웹 접수와 탈퇴 표식을 함께 파기한다. [완료 확인과 파기](account_deletion.md#관리자-완료-확인과-파기)
 
 사용자가 기기 갤러리에 저장하거나 다른 앱으로 공유한 사본은 해당 위치에서 관리한다. 운영자는 요청 확인·처리 주기와 개인정보 처리방침의 보존 정책을 공개 전에 확정한다.
 

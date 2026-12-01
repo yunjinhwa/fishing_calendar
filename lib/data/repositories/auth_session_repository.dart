@@ -855,6 +855,17 @@ class AuthSessionRepository extends ChangeNotifier {
       hasPendingAccountDeletion = await gateway.hasPendingAccountDeletion(
         user.uid,
       );
+    } on ConfirmedAccountDeletion {
+      final currentUser = gateway.currentUser;
+      if (identical(_authGateway, gateway) &&
+          (currentUser == null || currentUser.uid == user.uid)) {
+        await _persistRemoteAccountDeletionAndCleanup(
+          uid: user.uid,
+          ownerKey: DataOwnerKey.firebaseUid(user.uid),
+          email: normalizedEmail,
+        );
+      }
+      rethrow;
     } on AuthFailure catch (failure) {
       final canContinueOffline =
           allowOfflineAccountDeletionCheck &&
@@ -2639,9 +2650,8 @@ class AuthSessionRepository extends ChangeNotifier {
     try {
       await cleanup(ownerKey: ownerKey, email: email, firebaseUid: firebaseUid);
     } on Object catch (error, stackTrace) {
-      // The server tombstone still keeps this session restricted. Local
-      // cleanup persists its own retry marker and must not sign the user back
-      // in or make application startup fail.
+      // Local cleanup persists its own retry marker. A failed attempt must
+      // not restore a deleted session or prevent application startup.
       developer.log(
         'Deferred remote account-deletion cleanup until the next launch.',
         name: 'AuthSessionRepository',

@@ -45,6 +45,15 @@ class AuthFailure implements Exception {
   String toString() => 'AuthFailure(${code.name}): $message';
 }
 
+final class ConfirmedAccountDeletion extends AuthFailure {
+  const ConfirmedAccountDeletion()
+    : super(
+        code: AuthFailureCode.userNotFound,
+        message: '탈퇴한 계정입니다.',
+        providerCode: 'user-not-found',
+      );
+}
+
 class AuthUser {
   final String uid;
   final String? email;

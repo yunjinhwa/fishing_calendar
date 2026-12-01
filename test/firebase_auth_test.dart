@@ -1356,6 +1356,50 @@ void main() {
     },
   );
 
+  for (final (failure, shouldClean) in <(AuthFailure, bool)>[
+    (const ConfirmedAccountDeletion(), true),
+    (
+      const AuthFailure(
+        code: AuthFailureCode.userNotFound,
+        message: 'Unverified account error',
+      ),
+      false,
+    ),
+  ]) {
+    test(
+      'session restore cleans up verified deletion only ($shouldClean)',
+      () async {
+        final gateway = FakeAuthGateway();
+        authSession.configureAuthGateway(gateway);
+        final cleanedOwners = <String>[];
+        authSession.configureRemoteAccountDeletionCleanup(({
+          required String ownerKey,
+          required String email,
+          required String firebaseUid,
+        }) async {
+          expect(email, 'expired-marker@example.com');
+          expect(firebaseUid, 'uid-1');
+          cleanedOwners.add(ownerKey);
+        });
+        await authSession.registerAsFree(
+          email: 'expired-marker@example.com',
+          password: 'Password1',
+          nickname: 'Expired Marker',
+        );
+
+        gateway.accountDeletionLookupFailure = failure;
+        authSession.clearMemoryOnlyForTesting();
+        await authSession.loadSession();
+
+        expect(authSession.isMember, isFalse);
+        expect(
+          cleanedOwners,
+          shouldClean ? [DataOwnerKey.firebaseUid('uid-1')] : isEmpty,
+        );
+      },
+    );
+  }
+
   test('Firebase account deletion clears auth and session state', () async {
     final gateway = FakeAuthGateway();
     authSession.configureAuthGateway(gateway);
