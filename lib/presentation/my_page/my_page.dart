@@ -18,6 +18,7 @@ import '../personal_best/personal_best_page.dart';
 import '../profile/profile_settings_page.dart';
 import '../sync/outbox_page.dart';
 import '../sync/sync_conflict_page.dart';
+import 'support_contact_tile.dart';
 
 class MyPage extends StatelessWidget {
   const MyPage({super.key});
@@ -404,6 +405,8 @@ class MyPage extends StatelessWidget {
                                 ),
                               ),
                             ],
+                            const Divider(height: 1, indent: 16, endIndent: 16),
+                            const SupportContactTile(),
                           ],
                         ),
                       ),
