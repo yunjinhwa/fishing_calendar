@@ -84,14 +84,16 @@ function profileWrites(uid, nickname, {
   includeProfile = true,
   includeClaim = true,
   claimNickname = nickname,
+  mergeProfile = false,
 } = {}) {
   const key = nickname.trim().toLowerCase();
   const result = [];
   if (includeProfile) {
-    result.push({update: {
-      name: document('user_profiles', uid),
-      fields: fields(uid, nickname),
-    }});
+    const profileFields = fields(uid, nickname);
+    result.push({
+      update: {name: document('user_profiles', uid), fields: profileFields},
+      ...(mergeProfile ? {updateMask: {fieldPaths: Object.keys(profileFields)}} : {}),
+    });
   }
   if (includeClaim) {
     result.push({update: {
@@ -103,6 +105,46 @@ function profileWrites(uid, nickname, {
     result.push({delete: document('nickname_claims', oldNickname.toLowerCase())});
   }
   return result;
+}
+
+const termsVersion = 'a'.repeat(64);
+const privacyVersion = 'b'.repeat(64);
+
+function signupWrites(uid, nickname, {
+  terms = termsVersion,
+  privacy = privacyVersion,
+  confirmedAt,
+  includeTimestamp = true,
+  extraFields = {},
+} = {}) {
+  const writes = profileWrites(uid, nickname);
+  const profile = writes[0];
+  profile.update.fields.signupPolicyConfirmation = {mapValue: {fields: {
+    termsVersion: {stringValue: terms},
+    privacyVersion: {stringValue: privacy},
+    ...(confirmedAt ? {confirmedAt: {timestampValue: confirmedAt}} : {}),
+    ...extraFields,
+  }}};
+  if (includeTimestamp && !confirmedAt) {
+    profile.updateTransforms = [{
+      fieldPath: 'signupPolicyConfirmation.confirmedAt',
+      setToServerValue: 'REQUEST_TIME',
+    }];
+  }
+  return writes;
+}
+
+async function readSignupConfirmation(member) {
+  const response = await expectStatus('signup confirmation is visible to its owner',
+    await request(`/user_profiles/${member.uid}`, {token: member.token}), 200);
+  const confirmation = (await response.json()).fields.signupPolicyConfirmation?.mapValue.fields;
+  const confirmedAt = confirmation?.confirmedAt?.timestampValue;
+  if (confirmation?.termsVersion?.stringValue !== termsVersion ||
+      confirmation.privacyVersion?.stringValue !== privacyVersion ||
+      !Number.isFinite(Date.parse(confirmedAt))) {
+    throw new Error('Stored signup confirmation does not match the original versions and server timestamp.');
+  }
+  return confirmedAt;
 }
 
 function deleteProfileWrites(uid, nickname) {
@@ -270,5 +312,62 @@ const loserName = firstWon ? racerBName : racerAName;
 await expectClaim(winner, raceName);
 await expectProfile(loser, loserName);
 await expectClaim(loser, loserName);
+
+const confirmedMember = await createUser('profile-confirmed');
+const confirmedName = `Signed_${runId}`;
+const renamedConfirmedName = `Moved_${runId}`;
+
+await commit('profile creation rejects a too-short terms version', confirmedMember,
+  signupWrites(confirmedMember.uid, confirmedName, {terms: 'a'.repeat(63)}), 403);
+await commit('profile creation rejects an uppercase privacy version', confirmedMember,
+  signupWrites(confirmedMember.uid, confirmedName, {privacy: 'B'.repeat(64)}), 403);
+await commit('profile creation rejects a missing confirmation timestamp', confirmedMember,
+  signupWrites(confirmedMember.uid, confirmedName, {includeTimestamp: false}), 403);
+await commit('profile creation rejects a client-supplied confirmation timestamp', confirmedMember,
+  signupWrites(confirmedMember.uid, confirmedName, {confirmedAt: '2026-01-01T00:00:00Z'}), 403);
+await commit('profile creation rejects unexpected signup confirmation fields', confirmedMember,
+  signupWrites(confirmedMember.uid, confirmedName, {
+    extraFields: {confirmedEmail: {stringValue: 'fixture@example.test'}},
+  }), 403);
+await expectStatus('rejected signup creates no profile', await request(
+  `/user_profiles/${confirmedMember.uid}`, {token: confirmedMember.token},
+), 404);
+await expectClaimAbsent(confirmedMember, confirmedName);
+
+await commit('signup policy confirmation is recorded with the new profile and claim',
+  confirmedMember, signupWrites(confirmedMember.uid, confirmedName));
+const confirmedAt = await readSignupConfirmation(confirmedMember);
+await expectStatus('another uid cannot read signup confirmation', await request(
+  `/user_profiles/${confirmedMember.uid}`, {token: second.token},
+), 403);
+const sharedClaim = await expectStatus('nickname claim remains readable by a signed-in member',
+  await request(`/nickname_claims/${confirmedName.toLowerCase()}`, {token: second.token}), 200);
+const sharedFields = (await sharedClaim.json()).fields;
+if (Object.keys(sharedFields).sort().join(',') !== 'nickname,nicknameKey,uid') {
+  throw new Error('The nickname claim must contain only public nickname fields.');
+}
+
+await commit('a legacy profile cannot acquire signup confirmation later', second,
+  signupWrites(second.uid, oldName), 403);
+await commit('an owner cannot rewrite the recorded confirmation', confirmedMember,
+  signupWrites(confirmedMember.uid, confirmedName, {terms: 'c'.repeat(64), confirmedAt}), 403);
+await commit('an owner cannot drop the recorded confirmation by replacing the profile',
+  confirmedMember, profileWrites(confirmedMember.uid, confirmedName), 403);
+await commit('nickname changes preserve signup confirmation', confirmedMember,
+  profileWrites(confirmedMember.uid, renamedConfirmedName, {
+    oldNickname: confirmedName,
+    mergeProfile: true,
+  }));
+await expectProfile(confirmedMember, renamedConfirmedName);
+if (await readSignupConfirmation(confirmedMember) !== confirmedAt) {
+  throw new Error('The original signup confirmation timestamp changed during nickname change.');
+}
+
+await commit('profile cleanup removes signup confirmation with its nickname claim', confirmedMember,
+  deleteProfileWrites(confirmedMember.uid, renamedConfirmedName));
+await expectStatus('deleted signup confirmation is absent from the profile', await request(
+  `/user_profiles/${confirmedMember.uid}`, {token: confirmedMember.token},
+), 404);
+await expectClaimAbsent(confirmedMember, renamedConfirmedName);
 
 console.log(`Profile nickname rules smoke passed (${passed} status checks).`);

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:fishing_build/data/auth/auth_gateway.dart';
 import 'package:fishing_build/data/auth/nickname_policy.dart';
+import 'package:fishing_build/data/auth/signup_policy_versions.dart';
 import 'package:fishing_build/data/local/app_database.dart';
 import 'package:fishing_build/data/local/data_owner_key.dart';
 import 'package:fishing_build/data/local/local_data_store.dart';
@@ -1534,6 +1535,8 @@ FishingRecord _record(String id, {String location = '부산'}) {
 }
 
 class FakeAuthGateway implements AuthGateway {
+  SignupPolicyVersions? claimedSignupPolicyVersions;
+
   final Map<String, _FakeAccount> _accounts = <String, _FakeAccount>{};
   final Map<String, String> _nicknameByUid = <String, String>{};
   final Map<String, String> _uidByNicknameKey = <String, String>{};
@@ -1805,6 +1808,7 @@ class FakeAuthGateway implements AuthGateway {
   Future<String> claimNickname({
     required String uid,
     required String nickname,
+    SignupPolicyVersions? signupPolicyVersions,
   }) async {
     final existingNickname = _nicknameByUid[uid];
     if (existingNickname != null) {
@@ -1829,6 +1833,7 @@ class FakeAuthGateway implements AuthGateway {
 
     _nicknameByUid[uid] = displayNickname;
     _uidByNicknameKey[nicknameKey] = uid;
+    claimedSignupPolicyVersions = signupPolicyVersions;
     return displayNickname;
   }
 

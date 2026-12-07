@@ -13,9 +13,8 @@ service cloud.firestore {
           - request.auth.token.auth_time < 300;
     }
 
-    function validNicknameData(data, uid, nicknameKey) {
-      return data.keys().hasOnly(['uid', 'nickname', 'nicknameKey'])
-        && data.uid == uid
+    function validNicknameFields(data, uid, nicknameKey) {
+      return data.uid == uid
         && data.nickname is string
         && data.nicknameKey is string
         && data.nickname == data.nickname.trim()
@@ -26,12 +25,38 @@ service cloud.firestore {
         && data.nicknameKey == nicknameKey;
     }
 
+    function validNicknameData(data, uid, nicknameKey) {
+      return data.keys().hasOnly(['uid', 'nickname', 'nicknameKey'])
+        && validNicknameFields(data, uid, nicknameKey);
+    }
+
+    function validSignupPolicyConfirmation(data) {
+      return data is map
+        && data.keys().hasOnly(['termsVersion', 'privacyVersion', 'confirmedAt'])
+        && data.termsVersion is string
+        && data.termsVersion.matches('^[0-9a-f]{64}$')
+        && data.privacyVersion is string
+        && data.privacyVersion.matches('^[0-9a-f]{64}$')
+        && data.confirmedAt is timestamp;
+    }
+
+    function validUserProfile(data, uid, nicknameKey) {
+      return data.keys().hasOnly([
+          'uid', 'nickname', 'nicknameKey', 'signupPolicyConfirmation'
+        ])
+        && validNicknameFields(data, uid, nicknameKey)
+        && (
+          !data.keys().hasAny(['signupPolicyConfirmation'])
+          || validSignupPolicyConfirmation(data.signupPolicyConfirmation)
+        );
+    }
+
     function profileMatchesClaim(uid, nicknameKey, nickname) {
       let profilePath =
         /databases/$(database)/documents/user_profiles/$(uid);
       let profile = getAfter(profilePath).data;
       return existsAfter(profilePath)
-        && validNicknameData(profile, uid, nicknameKey)
+        && validUserProfile(profile, uid, nicknameKey)
         && profile.nickname == nickname;
     }
 
@@ -55,7 +80,7 @@ service cloud.firestore {
         && currentProfile.nicknameKey == nicknameKey
         && existsAfter(profilePath)
         && nextProfile.nicknameKey != nicknameKey
-        && validNicknameData(nextProfile, uid, nextProfile.nicknameKey)
+        && validUserProfile(nextProfile, uid, nextProfile.nicknameKey)
         && claimMatchesProfile(
           uid, nextProfile.nicknameKey, nextProfile.nickname
         );
@@ -372,7 +397,11 @@ service cloud.firestore {
       allow create: if signedIn()
         && !accountDeletionRequested(uid)
         && request.auth.uid == uid
-        && validNicknameData(request.resource.data, uid, request.resource.data.nicknameKey)
+        && validUserProfile(request.resource.data, uid, request.resource.data.nicknameKey)
+        && (
+          !request.resource.data.keys().hasAny(['signupPolicyConfirmation'])
+          || request.resource.data.signupPolicyConfirmation.confirmedAt == request.time
+        )
         && claimMatchesProfile(
           uid, request.resource.data.nicknameKey, request.resource.data.nickname
         );
@@ -381,8 +410,10 @@ service cloud.firestore {
         && !accountDeletionRequested(uid)
         && request.auth.uid == uid
         && resource.data.uid == uid
-        && validNicknameData(resource.data, uid, resource.data.nicknameKey)
-        && validNicknameData(request.resource.data, uid, request.resource.data.nicknameKey)
+        && validUserProfile(resource.data, uid, resource.data.nicknameKey)
+        && validUserProfile(request.resource.data, uid, request.resource.data.nicknameKey)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['nickname', 'nicknameKey'])
         && claimMatchesProfile(
           uid, request.resource.data.nicknameKey, request.resource.data.nickname
         )

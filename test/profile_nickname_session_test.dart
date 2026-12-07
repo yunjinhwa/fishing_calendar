@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:fishing_build/data/auth/auth_gateway.dart';
 import 'package:fishing_build/data/auth/nickname_policy.dart';
+import 'package:fishing_build/data/auth/signup_policy_versions.dart';
 import 'package:fishing_build/data/models/user_plan.dart';
 import 'package:fishing_build/data/repositories/auth_session_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -518,6 +519,7 @@ class _ProfileGateway extends FakeAuthGateway
   Future<String> claimNickname({
     required String uid,
     required String nickname,
+    SignupPolicyVersions? signupPolicyVersions,
   }) async {
     final existing = profiles[uid];
     if (existing != null) return existing;

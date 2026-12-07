@@ -1,4 +1,5 @@
 import '../models/plan_entitlement.dart';
+import 'signup_policy_versions.dart';
 
 enum AuthGatewayAvailability { available, unavailable }
 
@@ -133,7 +134,11 @@ abstract interface class AuthGateway {
 
   Stream<bool> watchPendingAccountDeletion(String uid);
 
-  Future<String> claimNickname({required String uid, required String nickname});
+  Future<String> claimNickname({
+    required String uid,
+    required String nickname,
+    SignupPolicyVersions? signupPolicyVersions,
+  });
 
   Future<void> releaseNickname({required String uid, required String nickname});
 
@@ -238,6 +243,7 @@ class UnavailableAuthGateway implements AuthGateway {
   Future<String> claimNickname({
     required String uid,
     required String nickname,
+    SignupPolicyVersions? signupPolicyVersions,
   }) => Future<String>.error(failure);
 
   @override

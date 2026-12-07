@@ -6,6 +6,7 @@ import '../models/plan_entitlement.dart';
 import '../models/user_plan.dart';
 import 'auth_gateway.dart';
 import 'nickname_policy.dart';
+import 'signup_policy_versions.dart';
 
 class FirebaseAuthGateway implements AuthGateway, NicknameProfileGateway {
   static const String _recordAccessSettingsPath = 'app_settings/record_access';
@@ -317,7 +318,7 @@ class FirebaseAuthGateway implements AuthGateway, NicknameProfileGateway {
           nicknameKey: nextKey,
         );
         transaction.set(nextClaim, data);
-        transaction.set(profile, data);
+        transaction.set(profile, data, firestore.SetOptions(merge: true));
         if (nextKey != oldKey) transaction.delete(oldClaim);
         // Firebase Auth's displayName is a cache repaired from this authoritative
         // profile on sign-in. No second service can roll back a committed rename.
@@ -511,6 +512,7 @@ class FirebaseAuthGateway implements AuthGateway, NicknameProfileGateway {
   Future<String> claimNickname({
     required String uid,
     required String nickname,
+    SignupPolicyVersions? signupPolicyVersions,
   }) async {
     final displayNickname = NicknamePolicy.displayValue(nickname);
     if (uid.trim().isEmpty || !NicknamePolicy.isValid(displayNickname)) {
@@ -540,6 +542,19 @@ class FirebaseAuthGateway implements AuthGateway, NicknameProfileGateway {
               message: '저장된 닉네임 정보를 확인할 수 없습니다.',
             );
           }
+          final confirmation = profile?['signupPolicyConfirmation'];
+          if (signupPolicyVersions != null &&
+              (confirmation is! Map<Object?, Object?> ||
+                  confirmation['termsVersion'] !=
+                      signupPolicyVersions.termsVersion ||
+                  confirmation['privacyVersion'] !=
+                      signupPolicyVersions.privacyVersion ||
+                  confirmation['confirmedAt'] is! firestore.Timestamp)) {
+            throw const AuthFailure(
+              code: AuthFailureCode.invalidProfile,
+              message: '가입 시 확인한 문서의 저장 상태를 확인할 수 없습니다.',
+            );
+          }
 
           final existingClaimReference = _firestore
               .collection(_nicknameClaimsCollection)
@@ -557,7 +572,11 @@ class FirebaseAuthGateway implements AuthGateway, NicknameProfileGateway {
             nicknameKey: existingKey,
           );
           transaction.set(existingClaimReference, profileData);
-          transaction.set(profileReference, profileData);
+          transaction.set(
+            profileReference,
+            profileData,
+            firestore.SetOptions(merge: true),
+          );
           return NicknamePolicy.displayValue(existingNickname);
         }
 
@@ -579,7 +598,15 @@ class FirebaseAuthGateway implements AuthGateway, NicknameProfileGateway {
           nicknameKey: nicknameKey,
         );
         transaction.set(claimReference, nicknameData);
-        transaction.set(profileReference, nicknameData);
+        transaction.set(profileReference, {
+          ...nicknameData,
+          if (signupPolicyVersions != null)
+            'signupPolicyConfirmation': {
+              'termsVersion': signupPolicyVersions.termsVersion,
+              'privacyVersion': signupPolicyVersions.privacyVersion,
+              'confirmedAt': firestore.FieldValue.serverTimestamp(),
+            },
+        });
         return displayNickname;
       });
     } on AuthFailure {

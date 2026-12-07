@@ -10,6 +10,7 @@ import 'package:sqflite/sqflite.dart' show DatabaseException;
 import '../../core/validation/auth_input_validator.dart';
 import '../auth/auth_gateway.dart';
 import '../auth/nickname_policy.dart';
+import '../auth/signup_policy_versions.dart';
 import '../local/data_owner_key.dart';
 import '../local/local_identity_migration_service.dart';
 import '../models/plan_entitlement.dart';
@@ -669,12 +670,14 @@ class AuthSessionRepository extends ChangeNotifier {
     required String password,
     required String nickname,
     bool rememberSession = true,
+    SignupPolicyVersions? signupPolicyVersions,
   }) => _runAuthOperation(
     () => _registerAsFree(
       email: email,
       password: password,
       nickname: nickname,
       rememberSession: rememberSession,
+      signupPolicyVersions: signupPolicyVersions,
     ),
   );
 
@@ -683,6 +686,7 @@ class AuthSessionRepository extends ChangeNotifier {
     required String password,
     required String nickname,
     required bool rememberSession,
+    required SignupPolicyVersions? signupPolicyVersions,
   }) async {
     final normalizedEmail = DataOwnerKey.normalizeEmail(email);
     final normalizedNickname = NicknamePolicy.displayValue(nickname);
@@ -704,6 +708,7 @@ class AuthSessionRepository extends ChangeNotifier {
         password: password,
         nickname: normalizedNickname,
         rememberSession: rememberSession,
+        signupPolicyVersions: signupPolicyVersions,
       );
     }
     return _registerLocally(
@@ -755,6 +760,7 @@ class AuthSessionRepository extends ChangeNotifier {
     required String password,
     required String nickname,
     required bool rememberSession,
+    required SignupPolicyVersions? signupPolicyVersions,
   }) async {
     _requireAvailableGateway(gateway);
 
@@ -787,6 +793,7 @@ class AuthSessionRepository extends ChangeNotifier {
         rememberSession: rememberSession,
         nicknameOverride: nickname,
         migrateLegacyAccount: false,
+        signupPolicyVersions: signupPolicyVersions,
       );
       _lastAuthFailure = null;
       return true;
@@ -828,6 +835,7 @@ class AuthSessionRepository extends ChangeNotifier {
     required bool rememberSession,
     required bool migrateLegacyAccount,
     String? nicknameOverride,
+    SignupPolicyVersions? signupPolicyVersions,
     bool allowCachedNickname = false,
     bool allowOfflineAccountDeletionCheck = false,
     bool updateAuthDisplayName = true,
@@ -964,8 +972,8 @@ class AuthSessionRepository extends ChangeNotifier {
     _requireCurrentFirebaseUser(gateway, user);
     final state = resolution.accountState;
     var nickname = fetchedNickname;
-    if (nickname == null) {
-      var nicknameCandidate = nicknameOverride?.trim();
+    if (nickname == null || signupPolicyVersions != null) {
+      var nicknameCandidate = nickname ?? nicknameOverride?.trim();
       nicknameCandidate = nicknameCandidate == null || nicknameCandidate.isEmpty
           ? user.displayName?.trim()
           : nicknameCandidate;
@@ -984,6 +992,7 @@ class AuthSessionRepository extends ChangeNotifier {
       nickname = await gateway.claimNickname(
         uid: user.uid,
         nickname: nicknameCandidate,
+        signupPolicyVersions: signupPolicyVersions,
       );
     }
     _requireCurrentFirebaseUser(gateway, user);

@@ -8,6 +8,14 @@ enum PolicyDocument {
 
   final String title;
   final String assetPath;
+
+  Future<String> load(AssetBundle bundle) async {
+    final text = await bundle.loadString(assetPath, cache: false);
+    if (text.trim().isEmpty) {
+      throw const FormatException('The bundled policy document is empty.');
+    }
+    return text;
+  }
 }
 
 /// Displays a bundled policy without changing any consent or account state.
@@ -50,24 +58,12 @@ class _PolicyDocumentPageState extends State<PolicyDocumentPage> {
 
     _loadedBundle = bundle;
     _loadedDocument = widget.document;
-    _documentFuture = _readDocument(bundle, widget.document);
-  }
-
-  Future<String> _readDocument(
-    AssetBundle bundle,
-    PolicyDocument document,
-  ) async {
-    // This page retains its own future; retries must bypass a cached failure.
-    final text = await bundle.loadString(document.assetPath, cache: false);
-    if (text.trim().isEmpty) {
-      throw const FormatException('The bundled policy document is empty.');
-    }
-    return text;
+    _documentFuture = widget.document.load(bundle);
   }
 
   void _retry() {
     setState(() {
-      _documentFuture = _readDocument(_loadedBundle!, widget.document);
+      _documentFuture = widget.document.load(_loadedBundle!);
     });
   }
 
