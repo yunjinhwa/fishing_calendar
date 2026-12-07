@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fishing_build/data/auth/auth_gateway.dart';
+import 'package:fishing_build/data/auth/signup_policy_versions.dart';
 import 'package:fishing_build/data/repositories/auth_session_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -287,10 +288,15 @@ class _DelayedNicknameGateway extends FakeAuthGateway {
   Future<String> claimNickname({
     required String uid,
     required String nickname,
+    SignupPolicyVersions? signupPolicyVersions,
   }) async {
     claimStarted.complete();
     await claimRelease.future;
-    return super.claimNickname(uid: uid, nickname: nickname);
+    return super.claimNickname(
+      uid: uid,
+      nickname: nickname,
+      signupPolicyVersions: signupPolicyVersions,
+    );
   }
 }
 

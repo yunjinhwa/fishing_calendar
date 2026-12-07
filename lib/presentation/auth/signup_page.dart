@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/validation/auth_input_validator.dart';
 import '../../data/auth/auth_gateway.dart';
+import '../../data/auth/signup_policy_versions.dart';
 import '../../data/repositories/auth_session_repository.dart';
 import '../../data/repositories/conflict_repository.dart';
 import '../../data/repositories/fishing_record_repository.dart';
@@ -47,11 +48,13 @@ class _SignupPageState extends State<SignupPage> {
 
   void _openPolicy(PolicyDocument document) {
     if (isSubmitting) return;
+    final bundle = DefaultAssetBundle.of(context);
     FocusScope.of(context).unfocus();
     unawaited(
       Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => PolicyDocumentPage(document: document),
+          builder: (_) =>
+              PolicyDocumentPage(document: document, bundle: bundle),
         ),
       ),
     );
@@ -143,15 +146,39 @@ class _SignupPageState extends State<SignupPage> {
       return;
     }
 
+    final bundle = DefaultAssetBundle.of(context);
     setState(() {
       isSubmitting = true;
     });
 
     try {
+      final SignupPolicyVersions signupPolicyVersions;
+      try {
+        final (terms, privacy) = await (
+          PolicyDocument.terms.load(bundle),
+          PolicyDocument.privacy.load(bundle),
+        ).wait;
+        signupPolicyVersions = SignupPolicyVersions.fromDocuments(
+          terms: terms,
+          privacy: privacy,
+        );
+      } on Object {
+        if (mounted) {
+          TopCardNotification.show(
+            context,
+            '가입에 필요한 문서를 불러오지 못했습니다. 다시 시도해 주세요.',
+            type: TopCardNotificationType.error,
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+
       final registered = await AuthSessionRepository.instance.registerAsFree(
         email: email,
         password: password,
         nickname: nickname,
+        signupPolicyVersions: signupPolicyVersions,
       );
 
       if (!mounted) return;
