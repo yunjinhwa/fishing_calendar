@@ -29,21 +29,15 @@
 
 ## 보존되는 최소 데이터
 
-`account_deletion_requests/{uid}`에는 다음 값만 남는다.
+탈퇴가 시작되면 `account_deletion_requests/{uid}`에 UID, 스키마 버전, `REQUESTED` 상태, 요청 시각을 기록한다. 운영자가 삭제를 확인하면 문서를 스키마 버전 `2`, `COMPLETED` 상태, 확인 시각(`completedAt`)만 담은 표식으로 교체한다. UID는 문서 ID에만 남긴다.
 
-- Firebase UID
-- 스키마 버전
-- `REQUESTED` 또는 `COMPLETED` 상태
-- 요청 시각
-- 운영자가 Auth 계정과 관련 서버 데이터의 삭제를 확인한 시각(`completedAt`, 완료 상태에만 저장)
-
-이 표식은 이미 발급된 인증 토큰으로 기록·프로필이 다시 만들어지는 것을 막는다. 클라이언트는 표식의 상태를 바꾸거나 삭제할 수 없다. 이메일, 닉네임, 기록, 사진은 포함하지 않는다.
+이 표식은 이미 발급된 인증 토큰으로 기록·프로필이 다시 만들어지는 것을 막는다. 클라이언트는 표식의 상태를 바꾸거나 삭제할 수 없다. 프로필의 가입 정책 확인 이력은 프로필과 함께 삭제한다.
 
 ## 관리자 완료 확인과 파기
 
-앱에서 탈퇴했거나 운영자가 [웹 삭제 요청](web_account_deletion_request.md)을 처리한 UID에 대해 실행한다. 도구는 Firebase Authentication 계정과 Firestore의 사용자 상위 문서·기록·동기화 영수증·권한·프로필·닉네임 예약이 모두 사라졌는지 확인한다. 남은 데이터가 있으면 해당 UID의 처리를 이어서 완료한 뒤 다시 확인한다.
+Firestore 콘솔에서 `account_deletion_requests`의 `REQUESTED` 문서를 확인한다. 앱에서 탈퇴했거나 운영자가 [웹 삭제 요청](web_account_deletion_request.md)을 처리한 UID에 대해 아래 절차를 진행한다. 도구는 Firebase Authentication 계정과 Firestore의 사용자 상위 문서·기록·동기화 영수증·권한·프로필·닉네임 예약이 모두 사라졌는지 확인한다. 앱에서 진행한 탈퇴가 중단된 경우에는 해당 UID의 처리를 완료한 뒤 다시 확인한다.
 
-운영 권한으로 로그인한 Google Cloud CLI 환경에서 Node.js 20 이상으로 실행한다. Auth 계정 조회와 Firestore 문서 조회·수정·삭제 권한이 필요하다. 아래 예시는 Google Cloud Shell 기준이다.
+웹 요청의 재접수를 막는 최신 Firestore 규칙을 먼저 적용한다. 운영 권한으로 로그인한 Google Cloud CLI 환경에서 Node.js 20 이상으로 실행한다. Auth 계정 조회와 Firestore 문서 조회·수정·삭제 권한이 필요하다. 아래 예시는 Google Cloud Shell 기준이다.
 
 ```bash
 read -r -p 'Firebase Authentication UID: ' ACCOUNT_UID
@@ -52,18 +46,18 @@ node tool/account_deletion_retention.mjs verify --project fishingbuild --uid "$A
 node tool/account_deletion_retention.mjs verify --project fishingbuild --uid "$ACCOUNT_UID" --apply
 ```
 
-`--apply` 없이 실행하면 서버 문서를 바꾸지 않는다. 적용하면 `REQUESTED` 표식에 `COMPLETED` 상태와 Firestore 서버 시각을 기록한다. 같은 표식에 완료 확인을 다시 적용해도 완료 시각은 유지한다.
+`--apply` 없이 실행하면 서버 문서를 바꾸지 않는다. 적용하면 Firestore 서버 시각에 맞춰 최소 표식으로 바꾸고 웹 접수 문서가 있으면 같은 커밋에서 삭제한다. 기존 버전의 `COMPLETED` 표식을 정리하거나 완료 확인을 다시 적용해도 최초 완료 시각을 유지한다.
 
-운영 보유기간이 확정되고 완료 확인 시각부터 그 기간이 지난 경우에만 파기한다. 도구의 하한은 65분으로, Firebase ID 토큰 수명 60분에 5분의 여유를 둔 기술 기준이다. 삭제된 UID는 관리자 도구로 재사용하지 않는다. [Firebase 세션 관리](https://firebase.google.com/docs/auth/admin/manage-sessions)
+표식은 완료 확인 시각부터 65분이 지난 뒤 파기할 수 있다. Firebase ID 토큰 수명 60분에 5분의 여유를 둔 기준이다. 삭제된 UID는 관리자 도구로 재사용하지 않는다. [Firebase 세션 관리](https://firebase.google.com/docs/auth/admin/manage-sessions)
 
 ```bash
-read -r -p '확정된 보유기간(분): ' RETENTION_MINUTES
-node tool/account_deletion_retention.mjs purge --project fishingbuild --uid "$ACCOUNT_UID" --retain-minutes "$RETENTION_MINUTES"
-node tool/account_deletion_retention.mjs purge --project fishingbuild --uid "$ACCOUNT_UID" --retain-minutes "$RETENTION_MINUTES" --apply
+export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+node tool/account_deletion_retention.mjs purge --project fishingbuild --uid "$ACCOUNT_UID"
+node tool/account_deletion_retention.mjs purge --project fishingbuild --uid "$ACCOUNT_UID" --apply
 unset GOOGLE_OAUTH_ACCESS_TOKEN
 ```
 
-파기 전 서버 데이터와 Auth 계정을 다시 확인한다. 검증한 문서가 중간에 바뀌면 파기가 실패한다. 앱 탈퇴 표식과 웹 접수 문서가 함께 남아 있으면 한 번에 파기한다. 자동 만료나 예약 실행은 설정하지 않는다.
+운영자가 파기 명령을 실행하면 도구가 서버 데이터와 Auth 계정의 삭제 여부를 다시 확인한다. 검증한 문서가 중간에 바뀌면 작업을 중단한다. 이전 절차에서 남은 웹 접수가 있다면 표식과 함께 파기한다.
 
 관리 도구와 규칙은 데모 프로젝트에서 함께 확인할 수 있다.
 

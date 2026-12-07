@@ -97,6 +97,13 @@ service cloud.firestore {
         );
     }
 
+    function accountDeletionFinalized(uid) {
+      let markerPath =
+        /databases/$(database)/documents/account_deletion_requests/$(uid);
+      return exists(markerPath)
+        && get(markerPath).data.status == 'COMPLETED';
+    }
+
     function launchRecordAccessEnabled() {
       let settingsPath =
         /databases/$(database)/documents/app_settings/record_access;
@@ -452,6 +459,7 @@ service cloud.firestore {
       allow get: if ownsUserData(uid);
       allow create: if ownsUserData(uid)
         && recentlyAuthenticated()
+        && !accountDeletionFinalized(uid)
         && request.auth.token.firebase.sign_in_provider == 'password'
         && request.resource.data.keys().hasOnly([
           'schemaVersion', 'status', 'requestedAt'
@@ -463,9 +471,8 @@ service cloud.firestore {
       allow list, update, delete: if false;
     }
 
-    // This tombstone contains no profile data. It is intentionally immutable
-    // and remains after Firebase Auth deletion so an interrupted cleanup cannot
-    // restore cloud access on another signed-in device.
+    // Clients can start deletion. Only the operator can compact or purge this
+    // marker after confirming account deletion and checking the session guard.
     match /account_deletion_requests/{uid} {
       allow get: if ownsUserData(uid);
       allow list: if false;

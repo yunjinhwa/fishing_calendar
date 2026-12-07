@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const minimumMinutes = 65;
+const sessionGuardMinutes = 65;
 const projectPattern = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const uidPattern = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -46,19 +46,12 @@ function readRows(value) {
 }
 
 export async function runRetention({
-  mode, projectId, uid, apply = false, retainMinutes,
+  mode, projectId, uid, apply = false,
   env = process.env, fetchImplementation = globalThis.fetch,
 }) {
   if (!['verify', 'purge'].includes(mode) || !projectPattern.test(projectId ?? '') ||
       !uidPattern.test(uid ?? '') || typeof apply !== 'boolean') {
     throw new Error('Provide verify or purge, a valid project ID, and one target UID.');
-  }
-  if (mode === 'purge' && (!Number.isSafeInteger(retainMinutes) ||
-      retainMinutes < minimumMinutes || !Number.isSafeInteger(retainMinutes * 60_000))) {
-    throw new Error(`Specify an approved retention period of at least ${minimumMinutes} minutes.`);
-  }
-  if (mode === 'verify' && retainMinutes !== undefined) {
-    throw new Error('Set a retention period only for purge.');
   }
   const configuration = operatorConfig(projectId, env);
   const documents = `projects/${projectId}/databases/(default)/documents`;
@@ -143,23 +136,30 @@ export async function runRetention({
   const { marker, web, readTime } = await inspectDocuments();
   const fields = marker?.fields;
   const status = fields?.status?.stringValue;
-  if (fields?.uid?.stringValue !== uid || fields?.schemaVersion?.integerValue !== '1' ||
-      !['REQUESTED', 'COMPLETED'].includes(status)) {
+  const version = fields?.schemaVersion?.integerValue;
+  const legacy = version === '1' && fields?.uid?.stringValue === uid;
+  const compact = version === '2' && status === 'COMPLETED' &&
+    Object.keys(fields).length === 3;
+  if ((!legacy && !compact) || !['REQUESTED', 'COMPLETED'].includes(status)) {
     throw new Error('A valid account deletion marker is required.');
   }
-  const requestedAt = timestamp(fields.requestedAt?.timestampValue);
+  const requestedAt = legacy ? timestamp(fields.requestedAt?.timestampValue) : null;
   const completedAt = fields.completedAt?.timestampValue;
+  let purgeAvailableAt;
   if (status === 'COMPLETED') {
     const completedTime = timestamp(completedAt);
-    if (completedTime < requestedAt || completedTime > readTime) {
+    if ((requestedAt !== null && completedTime < requestedAt) || completedTime > readTime) {
       throw new Error('The completion timestamp is inconsistent with Firestore.');
     }
+    purgeAvailableAt = new Date(completedTime + sessionGuardMinutes * 60_000).toISOString();
   } else if (completedAt !== undefined) {
     throw new Error('A pending marker cannot have a completion timestamp.');
   }
-  if (mode === 'purge' && (status !== 'COMPLETED' ||
-      readTime - timestamp(completedAt) < retainMinutes * 60_000)) {
-    throw new Error('The verified completion and retention period must be satisfied before purge.');
+  if (mode === 'purge') {
+    if (!purgeAvailableAt) throw new Error('Verify deletion before purging the marker.');
+    if (readTime < timestamp(purgeAvailableAt)) {
+      throw new Error(`The ${sessionGuardMinutes}-minute session guard ends at ${purgeAvailableAt}.`);
+    }
   }
 
   const parent = `/users/${uid}`;
@@ -172,23 +172,40 @@ export async function runRetention({
   ]);
   await assertAuthDeleted();
 
-  if (mode === 'verify' && status === 'COMPLETED') {
-    return { outcome: 'already-verified', completedAt };
+  const timing = completedAt ? { completedAt, purgeAvailableAt } : {};
+  if (mode === 'verify' && compact && !web) {
+    return { outcome: 'already-verified', ...timing };
   }
-  if (!apply) return { outcome: 'eligible', mode, ...(completedAt ? { completedAt } : {}) };
+  if (!apply) return { outcome: 'eligible', mode, ...timing };
 
-  const writes = mode === 'verify'
-    ? [{
-        update: { name: markerName, fields: { status: { stringValue: 'COMPLETED' } } },
-        updateMask: { fieldPaths: ['status'] },
-        updateTransforms: [{ fieldPath: 'completedAt', setToServerValue: 'REQUEST_TIME' }],
-        currentDocument: { updateTime: marker.updateTime },
-      }]
-    : [marker, web].filter(Boolean).map(document => ({
-        delete: document.name,
-        currentDocument: { updateTime: document.updateTime },
-      }));
-  const commit = await request(`${firestore}:commit`, { writes }, 'Firestore commit');
+  const markerPrecondition = { updateTime: marker.updateTime };
+  const markerWrite = mode === 'verify'
+    ? {
+        update: {
+          name: markerName,
+          fields: {
+            schemaVersion: { integerValue: '2' },
+            status: { stringValue: 'COMPLETED' },
+            ...(completedAt ? { completedAt: { timestampValue: completedAt } } : {}),
+          },
+        },
+        ...(completedAt ? {} : {
+          updateTransforms: [{ fieldPath: 'completedAt', setToServerValue: 'REQUEST_TIME' }],
+        }),
+        currentDocument: markerPrecondition,
+      }
+    : { delete: markerName, currentDocument: markerPrecondition };
+  // An intake created after inspection must not be silently deleted or left
+  // behind when an otherwise successful finalization makes it unreachable.
+  const webDelete = {
+    delete: webName,
+    currentDocument: web ? { updateTime: web.updateTime } : { exists: false },
+  };
+  const commit = await request(
+    `${firestore}:commit`,
+    { writes: [markerWrite, webDelete] },
+    'Firestore commit',
+  );
   timestamp(commit?.commitTime);
   return { outcome: mode === 'verify' ? 'verified' : 'purged', commitTime: commit.commitTime };
 }
@@ -199,21 +216,15 @@ async function main() {
     options: {
       project: { type: 'string' },
       uid: { type: 'string' },
-      'retain-minutes': { type: 'string' },
       apply: { type: 'boolean', default: false },
     },
   });
   if (positionals.length !== 1) throw new Error('Provide exactly one command: verify or purge.');
-  const retention = values['retain-minutes'];
-  if (retention !== undefined && !/^\d+$/.test(retention)) {
-    throw new Error('Use a whole number for --retain-minutes.');
-  }
   console.log(JSON.stringify(await runRetention({
     mode: positionals[0],
     projectId: values.project,
     uid: values.uid,
     apply: values.apply,
-    retainMinutes: retention === undefined ? undefined : Number(retention),
   })));
 }
 

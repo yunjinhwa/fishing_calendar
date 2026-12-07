@@ -38,18 +38,6 @@ async function authRequest(action, body) {
   return response.json();
 }
 
-const { localId: uid, idToken } = await authRequest('signUp', {
-  email: `delete-retention-${Date.now()}@example.test`,
-  password: 'LocalDeletionTest123',
-  returnSecureToken: true,
-});
-const marker = `account_deletion_requests/${uid}`;
-const web = `web_account_deletion_requests/${uid}`;
-const record = `users/${uid}/records/leftover`;
-const claim = `nickname_claims/${uid}`;
-const verify = { mode: 'verify', projectId, uid };
-const purge = { ...verify, mode: 'purge', retainMinutes: 65 };
-
 async function adminRequest(path, method = 'GET', fields) {
   return request(`${database}/${path}`, {
     token: 'owner',
@@ -67,25 +55,56 @@ const webFields = {
   status: { stringValue: 'REQUESTED' },
   requestedAt: minutesAgo(180),
 };
-const markerFields = { ...webFields, uid: { stringValue: uid } };
+
+async function createMember(label) {
+  const { localId: uid, idToken } = await authRequest('signUp', {
+    email: `deletion-${label}-${Date.now()}@example.test`,
+    password: 'LocalDeletionTest123',
+    returnSecureToken: true,
+  });
+  return {
+    uid, idToken,
+    marker: `account_deletion_requests/${uid}`,
+    web: `web_account_deletion_requests/${uid}`,
+    markerFields: { ...webFields, uid: { stringValue: uid } },
+    verify: { mode: 'verify', projectId, uid },
+    purge: { mode: 'purge', projectId, uid },
+  };
+}
+
+function submitWebRequest(member) {
+  return request(`${database}:commit`, {
+    method: 'POST',
+    token: member.idToken,
+    body: {
+      writes: [{
+        update: {
+          name: `${documents}/${member.web}`,
+          fields: { schemaVersion: webFields.schemaVersion, status: webFields.status },
+        },
+        updateTransforms: [{ fieldPath: 'requestedAt', setToServerValue: 'REQUEST_TIME' }],
+        currentDocument: { exists: false },
+      }],
+    },
+  });
+}
+
+async function readMarker(path) {
+  const response = await adminRequest(path);
+  assert.equal(response.status, 200);
+  return (await response.json()).fields;
+}
+
+const member = await createMember('current');
+const { uid, idToken, marker, web, markerFields, verify, purge } = member;
+const record = `users/${uid}/records/leftover`;
+const claim = `nickname_claims/${uid}`;
 
 assert.equal((await adminRequest(marker, 'PATCH', markerFields)).status, 200);
-const intake = await request(`${database}:commit`, {
-  method: 'POST',
-  token: idToken,
-  body: {
-    writes: [{
-      update: {
-        name: `${documents}/${web}`,
-        fields: { schemaVersion: webFields.schemaVersion, status: webFields.status },
-      },
-      updateTransforms: [{ fieldPath: 'requestedAt', setToServerValue: 'REQUEST_TIME' }],
-      currentDocument: { exists: false },
-    }],
-  },
-});
-assert.equal(intake.status, 200, 'App deletion can still be followed by a web request.');
+assert.equal((await submitWebRequest(member)).status, 200,
+  'Pending app deletion can still be followed by a web request.');
 await assert.rejects(runRetention({ ...verify, apply: true }), /account still exists/);
+assert.equal((await adminRequest(web)).status, 200);
 await authRequest('delete', { idToken });
 
 assert.equal((await adminRequest(record, 'PATCH', {})).status, 200);
@@ -95,32 +114,12 @@ assert.equal((await adminRequest(claim, 'PATCH', { uid: markerFields.uid })).sta
 await assert.rejects(runRetention(verify), /data remains in nickname_claims/);
 assert.equal((await adminRequest(claim, 'DELETE')).status, 200);
 
-async function markerStatus() {
-  const response = await adminRequest(marker);
-  assert.equal(response.status, 200);
-  return (await response.json()).fields.status.stringValue;
-}
-
 assert.equal((await runRetention(verify)).outcome, 'eligible');
-assert.equal(await markerStatus(), 'REQUESTED', 'Verification preview must be read-only.');
-assert.equal((await runRetention({ ...verify, apply: true })).outcome, 'verified');
-assert.equal(await markerStatus(), 'COMPLETED');
-assert.equal((await runRetention({ ...verify, apply: true })).outcome, 'already-verified');
-await assert.rejects(runRetention({ ...purge, retainMinutes: 64 }), /at least 65 minutes/);
-await assert.rejects(runRetention({ ...purge, apply: true }), /retention period/);
-
-// Simulate elapsed time by editing the local fixture, independent of Auth expiry.
-assert.equal((await adminRequest(marker, 'PATCH', {
-  ...markerFields,
-  status: { stringValue: 'COMPLETED' },
-  completedAt: minutesAgo(120),
-})).status, 200);
-assert.equal((await runRetention(purge)).outcome, 'eligible');
-assert.equal(await markerStatus(), 'COMPLETED', 'Purge preview must be read-only.');
+assert.equal((await readMarker(marker)).status.stringValue, 'REQUESTED');
 assert.equal((await adminRequest(web)).status, 200);
 
 await assert.rejects(runRetention({
-  ...purge,
+  ...verify,
   apply: true,
   fetchImplementation: async (url, init) => {
     if (url === `${database}:commit`) {
@@ -130,10 +129,72 @@ await assert.rejects(runRetention({
     return fetch(url, init);
   },
 }), /Firestore commit failed/);
-assert.equal(await markerStatus(), 'COMPLETED', 'A concurrent edit must abort the whole purge.');
+assert.equal((await readMarker(marker)).status.stringValue, 'REQUESTED',
+  'A concurrent web request edit must abort the whole finalization.');
+assert.equal((await adminRequest(web)).status, 200);
+
+assert.equal((await runRetention({ ...verify, apply: true })).outcome, 'verified');
+const compact = await readMarker(marker);
+assert.deepEqual(Object.keys(compact).sort(), ['completedAt', 'schemaVersion', 'status']);
+assert.equal(compact.schemaVersion.integerValue, '2');
+assert.equal(compact.status.stringValue, 'COMPLETED');
+assert.ok(Date.parse(compact.completedAt.timestampValue) >= Date.parse(markerFields.requestedAt.timestampValue));
+assert.equal((await adminRequest(web)).status, 404, 'Completed web intake must be removed immediately.');
+assert.equal((await runRetention({ ...verify, apply: true })).outcome, 'already-verified');
+assert.deepEqual(await readMarker(marker), compact, 'Verifying again must preserve the completion time.');
+await assert.rejects(runRetention({ ...purge, apply: true }), /65-minute session guard/);
+
+// Age the fixture to exercise the cutoff independently of Auth token expiry.
+assert.equal((await adminRequest(marker, 'PATCH', {
+  ...compact,
+  completedAt: minutesAgo(64),
+})).status, 200);
+await assert.rejects(runRetention({ ...purge, apply: true }), /65-minute session guard/);
+assert.equal((await adminRequest(marker, 'PATCH', {
+  ...compact,
+  completedAt: minutesAgo(120),
+})).status, 200);
+assert.equal((await runRetention(purge)).outcome, 'eligible');
+assert.equal((await readMarker(marker)).status.stringValue, 'COMPLETED');
+
+await assert.rejects(runRetention({
+  ...purge,
+  apply: true,
+  fetchImplementation: async (url, init) => {
+    if (url === `${database}:commit`) {
+      assert.equal((await adminRequest(web, 'PATCH', webFields)).status, 200);
+    }
+    return fetch(url, init);
+  },
+}), /Firestore commit failed/);
+assert.equal((await readMarker(marker)).status.stringValue, 'COMPLETED',
+  'A newly found web request must abort a purge that observed no request.');
 assert.equal((await adminRequest(web)).status, 200);
 assert.equal((await runRetention({ ...purge, apply: true })).outcome, 'purged');
 assert.equal((await adminRequest(marker)).status, 404);
 assert.equal((await adminRequest(web)).status, 404);
+
+const legacy = await createMember('legacy');
+assert.equal((await adminRequest(legacy.marker, 'PATCH', {
+  ...legacy.markerFields,
+  status: { stringValue: 'COMPLETED' },
+  completedAt: minutesAgo(70),
+})).status, 200);
+assert.equal((await submitWebRequest(legacy)).status, 403,
+  'Completed deletion blocks new intake for the same UID.');
+const previousCompletion = (await readMarker(legacy.marker)).completedAt;
+assert.equal((await adminRequest(legacy.web, 'PATCH', webFields)).status, 200);
+await authRequest('delete', { idToken: legacy.idToken });
+assert.equal((await runRetention(legacy.purge)).outcome, 'eligible',
+  'An existing v1 completed marker must still be eligible for purge.');
+await runRetention({ ...legacy.verify, apply: true });
+const migrated = await readMarker(legacy.marker);
+assert.deepEqual(Object.keys(migrated).sort(), ['completedAt', 'schemaVersion', 'status']);
+assert.equal(migrated.schemaVersion.integerValue, '2');
+assert.deepEqual(migrated.completedAt, previousCompletion,
+  'Legacy marker migration must preserve its original completion time.');
+assert.equal((await adminRequest(legacy.web)).status, 404);
+assert.equal((await runRetention({ ...legacy.purge, apply: true })).outcome, 'purged');
+assert.equal((await adminRequest(legacy.marker)).status, 404);
 
 console.log('Account deletion verification and purge passed on local Firebase emulators.');
